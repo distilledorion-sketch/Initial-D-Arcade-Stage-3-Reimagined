@@ -48,6 +48,24 @@ async function login(){
 async function post(data,extra={}){return call('/api/v1/online/player',{build,...data},{Authorization:'Bearer '+await token(claims(extra))});}
 async function rejectsStatus(action,status){await assert.rejects(action,error=>error instanceof Response&&error.status===status);}
 
+test('only configured EOS accounts have a developer aura on either side',async()=>{
+ env.DEVELOPER_AURA=self+':FFFFFF:FF1018';
+ const owner=await (await post({username:'Driver',targetPlayerId:other})).json();
+ assert.equal(owner.aura,'FFFFFFFF1018');assert.equal(owner.targetAura,undefined);
+ const opponent=await (await post({username:'Driver',targetPlayerId:self},{sub:other})).json();
+ assert.equal(opponent.aura,undefined);assert.equal(opponent.targetAura,owner.aura);
+ env.DEVELOPER_AURA+=','+other+':FFFFFF:FF1018';
+ const pair=await (await post({targetPlayerId:other})).json();
+ assert.equal(pair.aura,owner.aura);assert.equal(pair.targetAura,owner.aura);
+ const bystander=await (await post({username:'Driver',targetPlayerId:other},{sub:unknown})).json();
+ assert.equal(bystander.aura,undefined);assert.equal(bystander.targetAura,owner.aura);
+ assert.equal((await post({aura:'FFFFFFFF1018'})).status,400);
+ env.DEVELOPER_AURA=self+':112233:012345';
+ assert.equal((await (await post({})).json()).aura,'112233012345');
+ delete env.DEVELOPER_AURA;
+ assert.equal((await (await post({})).json()).aura,undefined);
+});
+
 test('score maintenance leaves signed online admission, directory and ban enforcement active',async()=>{
  env.SCORE_SUBMISSIONS_CLOSED='true';
  db.exec("INSERT INTO settings VALUES('leaderboard_submissions_closed','true')");

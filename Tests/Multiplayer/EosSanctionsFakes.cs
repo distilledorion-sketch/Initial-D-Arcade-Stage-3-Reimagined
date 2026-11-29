@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 namespace Idas3.Multiplayer {
     internal sealed class Idas3OnlinePlayerDirectory : IIdas3OnlineAccessPolicy {
         bool disposed;
+        internal ulong AuraFor(string id)=>0;
         public bool IsBlocked(string playerId)=>false;
         public bool IsClearWithin(string playerId,double age)=>!disposed;
         public Task RequireAllowed(string playerId,bool local,bool force)=>disposed?

@@ -9,7 +9,7 @@ JOIN DISCORD: [https://discord.gg/mJCZ5AvBb](https://discord.gg/fUZySYrPss)
 
 ## Play
 
-1. Download **Initial-D-Setup-0.3.95.63.zip** from **Releases**. Extract it and run **Install Initial D Arcade Stage 3 Reimagined.exe**.
+1. Download **Initial-D-Setup-0.3.95.64.zip** from **Releases**. Extract it and run **Install Initial D Arcade Stage 3 Reimagined.exe**.
 2. Choose a writable game folder. Supply either the English GDS-0033 CHD with `317-0384-COM.pic` or `initdv3e.zip`, or the Japanese Rev C GDS-0032C CHD with `317-0379-jpn.pic` or `initdv3j.zip`. One matching pair supplies the complete regional game. **Options → Gameplay** lets you change the custom menu language independently and switch ROM regions on restart.
 3. Launch **Initial D Arcade Stage 3 Reimagined.exe**. Extract optional tracks into `Mods/Maps` beside the game, then open **Mods** in Time Attack to select one. [Download mod maps on GameBanana](https://gamebanana.com/games/26479)
 

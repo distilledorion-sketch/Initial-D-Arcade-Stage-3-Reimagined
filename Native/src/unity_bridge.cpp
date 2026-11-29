@@ -1122,6 +1122,9 @@ int IDAS3_UNITY_CALL Idas3MultiplayerNextBattleRecord(const Idas3BattleRecord* b
     catch(...){unityError("Unknown battle progression error");return 0;}
 }
 int IDAS3_UNITY_CALL Idas3MultiplayerSetBattleRecords(const Idas3BattleRecord* local,const Idas3BattleRecord* remote){
+    return Idas3MultiplayerSetBattlePresentation(local,remote,0,0);
+}
+int IDAS3_UNITY_CALL Idas3MultiplayerSetBattlePresentation(const Idas3BattleRecord* local,const Idas3BattleRecord* remote,uint64_t localAura,uint64_t remoteAura){
     auto& r=unityRuntime();std::lock_guard lock(r.renderMutex);
     try{
         if(!r.sceneMode||!r.app||!r.app->multiplayer.active||!r.app->multiplayer.waiting||r.app->vsActive)
@@ -1131,8 +1134,8 @@ int IDAS3_UNITY_CALL Idas3MultiplayerSetBattleRecords(const Idas3BattleRecord* l
                 throw std::invalid_argument("Invalid online battle record");
         };
         validate(local);validate(remote);r.app->multiplayer.records={*local,*remote};
-        r.app->multiplayerAura[0].configure(local->level,local->streak,false);
-        r.app->multiplayerAura[1].configure(remote->level,remote->streak,true);return 1;
+        r.app->multiplayerAura[0].configure(local->level,local->streak,false,localAura);
+        r.app->multiplayerAura[1].configure(remote->level,remote->streak,true,remoteAura);return 1;
     }catch(const std::exception& e){unityError(e.what());return 0;}
     catch(...){unityError("Unknown online record setup error");return 0;}
 }

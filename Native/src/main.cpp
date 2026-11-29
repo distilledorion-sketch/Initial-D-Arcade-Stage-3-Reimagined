@@ -4146,7 +4146,7 @@ struct App {
         if(!advanceShowcaseControls(driver()))return false;
         const auto sourceFrame=vsBanner.sourceTick();
         if(original::originalAuraStartCue(sourceFrame,multiplayer.active&&!multiplayer.disconnected,
-                multiplayer.records[0].level,multiplayer.records[1].level))
+                multiplayerAura[0].style().visible,multiplayerAura[1].style().visible))
             audio.playRaceCue(4,5);
         vsBanner.tick();
         if(sourceFrame>=240u){

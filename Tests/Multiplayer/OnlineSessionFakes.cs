@@ -9,6 +9,7 @@ namespace Idas3.Multiplayer
         IIdas3QueuedMatchmakingTransport, IIdas3OnlineActivityTransport, IIdas3MatchmakingServiceState
     {
         public string Kind=>"Online";
+        internal ulong AuraFor(string id)=>0;
         internal Func<string,string[],string[],bool> ApplyStatsResets {get;set;}
         public bool Available {get;private set;}
         public bool ServiceConnected {get;set;}=true;
@@ -106,11 +107,11 @@ namespace Idas3.Multiplayer
 #if IDAS3_RACE_LOADING_TEST
         internal static Action StartAction;
         internal static int Idas3MultiplayerStartSaved(ref Idas3MultiplayerConfig config,int selection,uint[] local,uint[] remote,uint count){++Starts;StartAction?.Invoke();return 1;}
-        internal static int Idas3MultiplayerSetBattleRecords(ref Idas3BattleRecord local,ref Idas3BattleRecord remote)=>1;
+        internal static int Idas3MultiplayerSetBattlePresentation(ref Idas3BattleRecord local,ref Idas3BattleRecord remote,ulong localAura,ulong remoteAura)=>1;
         internal static int Idas3MultiplayerSetGo(int released){Releases+=released;return 1;}
 #else
         internal static int Idas3MultiplayerStartSaved(ref Idas3MultiplayerConfig config,int selection,uint[] local,uint[] remote,uint count)=>throw Unexpected();
-        internal static int Idas3MultiplayerSetBattleRecords(ref Idas3BattleRecord local,ref Idas3BattleRecord remote)=>throw Unexpected();
+        internal static int Idas3MultiplayerSetBattlePresentation(ref Idas3BattleRecord local,ref Idas3BattleRecord remote,ulong localAura,ulong remoteAura)=>throw Unexpected();
         internal static int Idas3MultiplayerSetGo(int released)=>throw Unexpected();
 #endif
 #if IDAS3_RESULT_SETTLEMENT_TEST

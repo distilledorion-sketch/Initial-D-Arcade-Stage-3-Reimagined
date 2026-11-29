@@ -35,6 +35,8 @@ namespace Idas3.Multiplayer
         Idas3EosP2P route;
         Idas3EosP2P pendingAdmission;
         Idas3EosSanctions sanctions;
+        Idas3OnlinePlayerDirectory directory;
+        internal ulong AuraFor(string id) => Connected ? directory?.AuraFor(id) ?? 0 : 0;
         Idas3EosActivity activity;
         string lobbyId, originalOwner, busy, build = "";
         string checkingPeer, verifiedPeer;
@@ -134,7 +136,10 @@ namespace Idas3.Multiplayer
                 if (!Current(token)) return;
                 LocalId = Idas3EosPlatform.User.ToString(); LocalName = Idas3EosOnlineConfig.PlayerName();
                 ListenForPeerRequests();
-                if (sanctions == null) sanctions = new Idas3EosSanctions(new Idas3OnlinePlayerDirectory());
+                if (sanctions == null) {
+                    directory = new Idas3OnlinePlayerDirectory();
+                    sanctions = new Idas3EosSanctions(directory);
+                }
                 Stage("local-access");
                 Status = "Checking online access…";
                 await sanctions.RequireAllowed(Idas3EosPlatform.User, true);

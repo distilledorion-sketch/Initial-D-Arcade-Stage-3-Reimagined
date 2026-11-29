@@ -119,7 +119,7 @@ namespace Idas3.Multiplayer
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int Idas3MultiplayerCurrentCar();
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int Idas3MultiplayerStartSaved(ref Idas3MultiplayerConfig config,int selection,[In] uint[] local,[In] uint[] remote,uint count);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int Idas3MultiplayerReadRaceCar(int side,[Out] uint[] words,uint count);
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int Idas3MultiplayerSetBattleRecords(ref Idas3BattleRecord local,ref Idas3BattleRecord remote);
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int Idas3MultiplayerSetBattlePresentation(ref Idas3BattleRecord local,ref Idas3BattleRecord remote,ulong localAura,ulong remoteAura);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int Idas3MultiplayerGetBattleRecord(int side,out Idas3BattleRecord record);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int Idas3SceneCopyPreRaceBattleRecord(int side,System.Text.StringBuilder destination,int capacity);
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] internal static extern int Idas3MultiplayerStart(ref Idas3MultiplayerConfig config);

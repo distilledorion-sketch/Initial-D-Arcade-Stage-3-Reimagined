@@ -13,12 +13,12 @@ OriginalAuraStyle originalAuraStyle(std::uint32_t level,std::uint32_t streak,boo
 unsigned originalAuraColorFrame(std::uint32_t frame);
 // ARaceStandBy 05B772..05B7C2 requests PACK24 cue5 on tick1 if either
 // driver's aura is enabled. Two qualifying drivers still make one request.
-bool originalAuraStartCue(std::uint32_t frame,bool enabled,std::uint32_t localLevel,std::uint32_t opponentLevel);
+bool originalAuraStartCue(std::uint32_t frame,bool enabled,bool localVisible,bool opponentVisible);
 
 class OriginalAura {
 public:
     void load(const std::filesystem::path& projectRoot);
-    void configure(std::uint32_t level,std::uint32_t streak,bool opponent=false);
+    void configure(std::uint32_t level,std::uint32_t streak,bool opponent=false,std::uint64_t customColors=0);
     // Does not advance time. Repeated renders of one simulation frame are
     // idempotent. Position is the original actor position, before body offsets.
     void update(std::uint32_t frame,unsigned carId,Vec3 carPosition,Vec3 cameraEye);
@@ -30,9 +30,13 @@ public:
     //Diagnostic only: highest-alpha authored color of the displayed frame.
     std::uint32_t colorArgb()const{return colorArgb_;}
 private:
+    void prepareCustomColors(std::uint64_t colors);
     NativeModel authored_,model_;
     NativeAssembly assembly_;
     std::array<std::vector<std::uint32_t>,10> colors_;
+    std::vector<std::uint32_t> customColors_;
+    std::uint64_t cachedColors_=0;
+    bool useCustomColors_=false;
     std::vector<std::uint32_t> colorIndices_;
     std::array<float,35> carHalfLengths_{};
     OriginalAuraStyle style_;

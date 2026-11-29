@@ -27,11 +27,11 @@ OriginalAuraStyle originalAuraStyle(std::uint32_t level,std::uint32_t streak,boo
     return {true,l<=30?tiers[unsigned(l-21)]:(s>9?9u:8u),1.f};
 }
 unsigned originalAuraColorFrame(std::uint32_t frame){return (frame%60)/2;}
-bool originalAuraStartCue(std::uint32_t frame,bool enabled,std::uint32_t localLevel,std::uint32_t opponentLevel){
-    return frame==1&&enabled&&(originalAuraStyle(localLevel,0).visible||originalAuraStyle(opponentLevel,0,true).visible);
+bool originalAuraStartCue(std::uint32_t frame,bool enabled,bool localVisible,bool opponentVisible){
+    return frame==1&&enabled&&(localVisible||opponentVisible);
 }
 void OriginalAura::load(const std::filesystem::path& root){
-    loaded_=false;validPose_=false;
+    loaded_=false;validPose_=false;cachedColors_=0;
     const auto dir=root/"data/original_assets/aura";
     authored_=NativeModel::load(dir/"aura.idasmesh");
     if(authored_.chunks.size()!=1||authored_.chunks[0].batches.size()!=1||authored_.chunks[0].batches[0].vertices.size()!=3474||authored_.chunks[0].batches[0].indices.size()!=10134)
@@ -57,10 +57,43 @@ void OriginalAura::load(const std::filesystem::path& root){
     assembly_.instances={{0,{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},true}};
     loaded_=true;configure(0,0);
 }
-void OriginalAura::configure(std::uint32_t level,std::uint32_t streak,bool opponent){
-    style_=originalAuraStyle(level,streak,opponent);opponent_=opponent;validPose_=false;
+void OriginalAura::prepareCustomColors(std::uint64_t colors){
+    if(cachedColors_==colors)return;
+    const auto& vertices=authored_.chunks[0].batches[0].vertices;
+    float width=0,height=0;
+    for(const auto& v:vertices){
+        width=std::max(width,std::abs(v.position.x));
+        height=std::max(height,v.position.y);
+    }
+    std::array<float,1788> edges{};
+    for(std::size_t i=0;i<vertices.size();++i){
+        const auto& p=vertices[i].position;
+        edges[colorIndices_[i]]=std::hypot(.83f*p.x/std::max(width,.001f),std::max(p.y,0.f)/std::max(height,.001f));
+    }
+    const auto& source=colors_[0];
+    customColors_.resize(source.size());
+    for(std::size_t i=0;i<source.size();++i){
+        const auto argb=source[i],alpha=argb>>24;
+        const auto strength=std::max({(argb>>16)&255u,(argb>>8)&255u,argb&255u});
+        const float edge=edges[i%edges.size()]+.10f*(1.f-alpha/255.f);
+        float t=std::clamp((edge-.66f)/.14f,0.f,1.f);
+        t=t*t*(3.f-2.f*t);
+        std::uint32_t result=alpha<<24;
+        for(unsigned shift:{16u,8u,0u}){
+            const float core=float((colors>>(24+shift))&255u),tip=float((colors>>shift)&255u);
+            result|=std::uint32_t(std::lround(strength*(core+t*(tip-core))/255.f))<<shift;
+        }
+        customColors_[i]=result;
+    }
+    cachedColors_=colors;
+}
+void OriginalAura::configure(std::uint32_t level,std::uint32_t streak,bool opponent,std::uint64_t customColors){
+    useCustomColors_=(customColors>>48)==1;
+    style_=useCustomColors_?OriginalAuraStyle{true,0,1.f}:originalAuraStyle(level,streak,opponent);
+    opponent_=opponent;validPose_=false;
     colorFrame_=publishedPalette_=~0u;colorArgb_=0;
     if(!loaded_)return;
+    if(useCustomColors_)prepareCustomColors(customColors);
     auto& dst=model_.chunks[0].batches[0].vertices;const auto& src=authored_.chunks[0].batches[0].vertices;
     for(unsigned i=0;i<dst.size();++i){
         //17B9D0/17BA82: X,Z=growth; Y=growth+0.1. Existing billboard
@@ -84,7 +117,7 @@ void OriginalAura::update(std::uint32_t frame,unsigned carId,Vec3 car,Vec3 eye){
     const unsigned selected=originalAuraColorFrame(frame);
     if(selected==colorFrame_&&style_.palette==publishedPalette_)return;
     colorFrame_=selected;publishedPalette_=style_.palette;
-    auto& vertices=model_.chunks[0].batches[0].vertices;const auto& colors=colors_[style_.palette];
+    auto& vertices=model_.chunks[0].batches[0].vertices;const auto& colors=useCustomColors_?customColors_:colors_[style_.palette];
     colorArgb_=0;
     for(unsigned i=0;i<vertices.size();++i){const auto color=colors[colorFrame_*1788+colorIndices_[i]];vertices[i].color0=vertices[i].color1=color;
         if((color>>24)>(colorArgb_>>24))colorArgb_=color;}

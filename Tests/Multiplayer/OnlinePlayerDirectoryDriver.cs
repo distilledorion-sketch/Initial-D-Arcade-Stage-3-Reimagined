@@ -32,8 +32,8 @@ internal static class OnlinePlayerDirectoryDriver {
         internal readonly Idas3OnlinePlayerDirectory Directory;
         internal Fixture(){Idas3EosPlatform.User=new ProductUserId(Self);Idas3EosPlatform.Now=100;Directory=new Idas3OnlinePlayerDirectory(Request,()=>Idas3EosPlatform.Now,()=>Identity,()=>Name);}
         Task<Idas3OnlinePlayerDirectory.Reply> Request(string self,string target,string name){var item=new Request{Self=self,Target=target,Name=name};Requests.Add(item);return item.Completion.Task;}
-        internal void Complete(int index,string own="allowed",string target="allowed"){
-            var item=Requests[index];item.Completion.SetResult(new Idas3OnlinePlayerDirectory.Reply{version=1,playerId=item.Self,status=own,targetPlayerId=item.Target,targetStatus=item.Target==""?"":target,checkedAt=1234});Pump();
+        internal void Complete(int index,string own="allowed",string target="allowed",string aura=null,string targetAura=null){
+            var item=Requests[index];item.Completion.SetResult(new Idas3OnlinePlayerDirectory.Reply{version=1,playerId=item.Self,status=own,targetPlayerId=item.Target,targetStatus=item.Target==""?"":target,checkedAt=1234,aura=aura,targetAura=targetAura});Pump();
         }
         internal void Fail(int index){Requests[index].Completion.SetException(new InvalidOperationException("Service outage"));Pump();}
         internal Task Require(string target=Peer,bool local=false,bool force=false)=>Directory.RequireAllowed(target,local,force);
@@ -111,7 +111,16 @@ internal static class OnlinePlayerDirectoryDriver {
         var outage=new Fixture();var combined=new Idas3EosSanctions(outage.Directory);api.Set(Peer);var decision=combined.RequireAllowed(new ProductUserId(Peer),false);api.Complete(api.Requests.Count-1,Result.Success);outage.Fail(0);Failed<InvalidOperationException>(decision,"EOS clearance cannot override unavailable directory");Check(!combined.IsClearWithin(new ProductUserId(Peer),180),"No directory success means no established-session grace");combined.Dispose();
         outage=new Fixture();combined=new Idas3EosSanctions(outage.Directory);decision=combined.RequireAllowed(new ProductUserId(Peer),false);outage.Complete(0);Check(!decision.IsCompleted&&!combined.IsClearWithin(new ProductUserId(Peer),45),"Directory alone cannot grant access while EOS remains pending");api.Complete(api.Requests.Count-1,Result.ServiceFailure);Failed<Idas3EosServiceException>(decision,"Directory clearance cannot override unavailable EOS");Check(!combined.IsClearWithin(new ProductUserId(Peer),180),"No EOS success means no established-session grace");
     }
+    static void DeveloperAura(){
+        var f=new Fixture();var grant=f.Require();f.Complete(0,targetAura:"FFFFFFFF1018");Allowed(grant,"Peer grant");
+        Check(f.Directory.AuraFor(Peer)==0x1FFFFFFFF1018UL&&f.Directory.AuraFor(Self)==0,"Only the verified peer receives its grant");
+        Idas3EosPlatform.Now+=50;grant=f.Require();f.Complete(1,aura:"FFFFFFFF1018",targetAura:"bad");Allowed(grant,"Updated grant");
+        Check(f.Directory.AuraFor(Peer)==0&&f.Directory.AuraFor(Self)==0x1FFFFFFFF1018UL,"Malformed and absent grants revert to stock");
+        f.Identity=Other;Check(f.Directory.AuraFor(Self)==0,"Cached grant cannot follow a change of account");
+        f.Directory.Dispose();
+    }
     static int Main(string[] args){SynchronizationContext.SetSynchronizationContext(context);try{
+        DeveloperAura();
         switch(args[0]){case "cache-rename":CacheAndRename();break;case "ban-outage":BanAndOutage();break;case "invalid":InvalidResponses();break;case "timeout-dispose":TimeoutsAndDisposal();break;case "reply-order":ReplyOrder();break;case "combined":CombinedPolicies();break;default:throw new Exception("Unknown scenario");}
         Console.WriteLine("TOTAL\t"+checks);return 0;
     }catch(Exception error){Console.Error.WriteLine(error);return 1;}}

@@ -107,6 +107,7 @@ namespace Idas3.Multiplayer {
 #if !IDAS3_ONLINE_SESSION_TEST
     // The fixture never initializes cloud services or opens a Relay route.
     public sealed class Idas3EosTransport:ChatFixtureTransport,IIdas3OnlineActivityTransport {
+        internal ulong AuraFor(string id)=>0;
         internal void RefreshPlayerName(){}
         internal Func<string,string[],string[],bool> ApplyStatsResets {get;set;}
         public bool IsBusy=>false;

@@ -159,8 +159,17 @@ export async function checkOnlinePlayer(env,self,data,timestamp=Math.floor(Date.
  const rows=(await env.DB.prepare('SELECT player_id,blocked FROM online_players WHERE player_id IN (?,?)').bind(id,target||id).all()).results;
  const blocked=rows.some(row=>row.player_id===id&&row.blocked===1);
  const targetBlocked=!!target&&rows.some(row=>row.player_id===target&&row.blocked===1);
- return {version:1,playerId:id,blocked,status:blocked?'blocked':'allowed',targetPlayerId:target,targetBlocked,
+ const reply={version:1,playerId:id,blocked,status:blocked?'blocked':'allowed',targetPlayerId:target,targetBlocked,
   targetStatus:target?(targetBlocked?'blocked':'allowed'):'',checkedAt:timestamp};
+ // Each server-configured entry binds an EOS ID to core and tip RGB.
+ for(const entry of (env.DEVELOPER_AURA||'').split(',')){
+  const aura=/^([a-f0-9]{32}):([a-fA-F0-9]{6}):([a-fA-F0-9]{6})$/.exec(entry.trim());
+  if(!aura)continue;
+  const colors=aura[2]+aura[3];
+  if(!blocked && id===aura[1])reply.aura=colors;
+  if(!targetBlocked && target===aura[1])reply.targetAura=colors;
+ }
+ return reply;
 }
 
 export async function searchOnlinePlayers(env,params){

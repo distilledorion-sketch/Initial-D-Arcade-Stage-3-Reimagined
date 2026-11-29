@@ -205,6 +205,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneCopyPreRaceName(int side,char*
 // Multiplayer display metadata only, set after Start and before SetGo(1).
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneSetPreRaceNames(const char* localUtf8,const char* opponentUtf8);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3MultiplayerSetBattleRecords(const Idas3BattleRecord* local,const Idas3BattleRecord* remote);
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3MultiplayerSetBattlePresentation(const Idas3BattleRecord* local,const Idas3BattleRecord* remote,uint64_t localAura,uint64_t remoteAura);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3MultiplayerGetBattleRecord(int side,Idas3BattleRecord* record);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3MultiplayerGetAuraStatus(int side,Idas3MultiplayerAuraStatus* status);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3MultiplayerGetHudStatus(Idas3MultiplayerHudStatus* status);

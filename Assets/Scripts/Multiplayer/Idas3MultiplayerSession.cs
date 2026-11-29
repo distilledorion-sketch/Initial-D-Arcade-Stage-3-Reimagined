@@ -898,7 +898,10 @@ namespace Idas3.Multiplayer
             if(ExperimentalAuthority)Require(Idas3MultiplayerNative.Idas3MultiplayerEnableAuthorityRules(raceId,RemoteSavedCar.Automatic?1:0,BoostEnabled?1:0,CollisionsEnabled?1:0)==1,Idas3Native.Error());
             Require(Idas3Native.Idas3SceneSetPreRaceNames(Clean(transport?.LocalName),remoteName)==1,Idas3Native.Error());
             var localStats=RaceLocalRecord;var remoteStats=RaceRemoteRecord;
-            Require(Idas3MultiplayerNative.Idas3MultiplayerSetBattleRecords(ref localStats,ref remoteStats)==1,Idas3Native.Error());
+            var online = transport as Idas3EosTransport;
+            ulong localAura = online?.AuraFor(online.LocalId) ?? 0;
+            ulong remoteAura = online?.AuraFor(online.RemoteId) ?? 0;
+            Require(Idas3MultiplayerNative.Idas3MultiplayerSetBattlePresentation(ref localStats,ref remoteStats,localAura,remoteAura)==1,Idas3Native.Error());
             lastHeard=Now;operationAt=Now;status=CourseDrawText+". Loading both cars, then the showcase and countdown.";
         }
         // Called on the Unity update AFTER a frame presented this race. The

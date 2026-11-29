@@ -12,6 +12,7 @@ namespace Idas3.Multiplayer
         {
             public int version;
             public string playerId, status, targetPlayerId, targetStatus;
+            public string aura, targetAura;
             public long checkedAt;
         }
         sealed class Entry
@@ -19,6 +20,7 @@ namespace Idas3.Multiplayer
             internal bool Known, Blocked;
             internal double CheckedAt, LastAttempt;
             internal long Sequence;
+            internal ulong Aura;
             internal string Name, AttemptName;
             internal TaskCompletionSource<bool> Pending;
         }
@@ -49,6 +51,8 @@ namespace Idas3.Multiplayer
         }
         public bool IsBlocked(string playerId) => !disposed && playerId != null &&
             entries.TryGetValue(playerId, out var entry) && entry.Known && entry.Blocked;
+        internal ulong AuraFor(string playerId) => IsClearWithin(playerId, Idas3EosSanctions.GraceSeconds)
+            ? entries[playerId].Aura : 0;
         public bool IsClearWithin(string playerId, double age) => !disposed && owner == identity() &&
             playerId != null && entries.TryGetValue(playerId, out var entry) && entry.Known && !entry.Blocked &&
             entry.Name == username() && clock() - entry.CheckedAt < age;
@@ -111,8 +115,9 @@ namespace Idas3.Multiplayer
                     reply.targetPlayerId != target || !ValidStatus(reply.targetStatus))) throw Unavailable();
                 // Request order prevents a delayed older response from clearing
                 // a newer known ban. Never refresh clearance on a failed read.
-                Publish(entry, target == self ? reply.status : reply.targetStatus, name, started, stamp);
-                if (target != self) Publish(entries[self], reply.status, name, started, stamp);
+                Publish(entry, target == self ? reply.status : reply.targetStatus,
+                    target == self ? reply.aura : reply.targetAura, name, started, stamp);
+                if (target != self) Publish(entries[self], reply.status, reply.aura, name, started, stamp);
                 entry.Pending = null; complete.TrySetResult(true);
             } catch (Exception) {
                 if (!ReferenceEquals(entry.Pending, complete)) return;
@@ -120,10 +125,15 @@ namespace Idas3.Multiplayer
             }
         }
         static bool ValidStatus(string status) => status == "allowed" || status == "blocked";
-        static void Publish(Entry entry, string status, string name, double started, long stamp)
+        static void Publish(Entry entry, string status, string aura, string name, double started, long stamp)
         {
             if (entry.Sequence > stamp) return;
             entry.Known = true; entry.Blocked = status == "blocked"; entry.Name = name;
+            // Bit 48 distinguishes an explicitly black palette from the stock effect.
+            entry.Aura = aura != null && aura.Length == 12 &&
+                ulong.TryParse(aura, System.Globalization.NumberStyles.AllowHexSpecifier,
+                    System.Globalization.CultureInfo.InvariantCulture, out ulong colors)
+                ? (1UL << 48) | colors : 0;
             entry.CheckedAt = started; entry.Sequence = stamp;
         }
         static InvalidOperationException Unavailable() => new InvalidOperationException(Idas3EosSanctions.Unavailable);

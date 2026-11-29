@@ -26,7 +26,7 @@ int main(int argc,char** argv)try{
         c.callHooks[0xc1420c0]=[&](auto& cpu){check(cpu.r[4]==5&&cpu.r[5]==1,"Original aura sound is forced race cue5");++cues;};
         // Frame1 exits through7C4; other frames jump directly to7E8.
         instructions+=c.run(0xc05b760,frame==1?0xc05b7c4:0xc05b7e8,1000);
-        check(cues==unsigned(originalAuraStartCue(frame,enabled,local,remote)),"Aura cue differs from original showcase trigger");
+        check(cues==unsigned(originalAuraStartCue(frame,enabled,originalAuraStyle(local,0).visible,originalAuraStyle(remote,0,true).visible)),"Aura cue differs from original showcase trigger");
     }
     // Resolve that exact original sound request through its real manager and
     // cue table, stopping only at the final hardware command queue.
@@ -126,6 +126,28 @@ int main(int argc,char** argv)try{
     aura.configure(10,100);aura.update(2,0,{},{0,0,-10});check(!aura.visible(),"Win streak alone cannot unlock aura");
     aura.configure(31,9);check(aura.style().palette==8,"Level31 streak9 remains white");
     aura.configure(31,10);check(aura.style().palette==9,"Level31 streak10 uses authored special palette");
+    OriginalAura rival;rival.load(root);
+    for(bool developerIsRemote:{false,true}){
+        auto& developer=developerIsRemote?rival:aura;
+        auto& ordinary=developerIsRemote?aura:rival;
+        for(unsigned level:{1u,14u,31u}){
+            developer.configure(level,0,developerIsRemote,0x1FFFFFFFF1018ull);
+            ordinary.configure(level,0,!developerIsRemote);
+            unsigned white=0,red=0;
+            for(unsigned frame=0;frame<60;frame+=2){
+                developer.update(frame,0,{},{0,0,-10});ordinary.update(frame,0,{},{0,0,-10});
+                check(developer.visible()&&developer.style().growth==1.f,"Developer aura independent of battle level and side");
+                check(ordinary.visible()==originalAuraStyle(level,0,!developerIsRemote).visible,"Opponent retains earned aura");
+                for(const auto& v:developer.model().chunks[0].batches[0].vertices){
+                    auto c=v.color0;unsigned r=(c>>16)&255,g=(c>>8)&255,b=c&255;
+                    if((c>>24)>32 && r>32){white+=g==r&&b==r;red+=g<r/4&&b<r/4;}
+                }
+            }
+            check(white>0&&red>0,"Animated developer palette has visible white core and red tips");
+        }
+        developer.configure(1,0,developerIsRemote);developer.update(0,0,{},{0,0,-10});
+        check(!developer.visible(),"Removing account grant clears previous race aura");
+    }
     std::cout<<"PASS "<<checks<<" checks; "<<instructions<<" original scalar instructions;10 palettes x30 frames x3474 vertices, two loops and repeat-render stability\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
