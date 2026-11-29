@@ -115,8 +115,7 @@ public sealed partial class Idas3ControlBindings
                 (!sameControl&&DigitalOther(pause))||rigAmounts[(int)ActionId.Pause]>=.5f;
         }
     }
-    internal bool RawOnlineHeld => Held(KeyCode.F1) || ActionHeld(ActionId.Online) ||
-        (current.actions[8].pad==PadInput.None&&string.IsNullOrEmpty(current.actions[8].controlPath)&&(pad.buttons&~reconnectHeldButtons&0x20)!=0);
+    internal bool RawOnlineHeld => Held(KeyCode.F1) || ActionHeld(ActionId.Online);
     public bool PauseHeld => !SuppressInput && RawPauseHeld;
     private enum StartDefaults { ConfiguredOnly, Frontend, Race, All }
     public bool StartHeld => ReadStart(StartDefaults.ConfiguredOnly);

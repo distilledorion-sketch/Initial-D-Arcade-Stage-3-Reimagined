@@ -168,10 +168,10 @@ void OriginalTimeAttackVisit::load(const std::filesystem::path& root){
         }
         if(input.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Unexpected Japanese lecture data");
     }else alphabet_=NativeTextureBank::load(root/"data/original_assets/attract/alphabet/textures/textures.idastex");
-    auto spritePath=root/"data/original_assets/saved_data/password_sprite";
-    if(originalUiLanguage()==1&&std::filesystem::exists(root/"data/localization/ja/original_assets/saved_data/password_sprite/original_rip.tbl"))spritePath=root/"data/localization/ja/original_assets/saved_data/password_sprite";
+    const auto spriteTextures=localizedUiAssetPath(root/"data/original_assets/saved_data/password_sprite/textures/textures.idastex");
+    const auto spritePath=spriteTextures.parent_path().parent_path();
     passwordSprites_=NativeSpriteBank::load(spritePath/"original_rip.tbl",spritePath/"original_rip.bin");
-    passwordSpriteTextures_=NativeTextureBank::load(spritePath/"textures/textures.idastex");
+    passwordSpriteTextures_=NativeTextureBank::load(spriteTextures);
     password_=loadBank(root/"data/original_assets/saved_data","password");
     passwordTitle_=loadBank(root/"data/original_assets/results","v3sT14password");
     selectionCommon_=loadBank(root/"data/original_assets/menus/v3","v3sS00common");

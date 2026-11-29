@@ -683,7 +683,7 @@ def main():
         from skin_workshop import install_shortcut
         install_shortcut(target.parents[2])
         added = disc_extras.install_cache_files(target, HERE, extra_files, receipt["files"])
-        recovered_language = recover_japanese_artwork(target, receipt["files"])
+        recovered_language = base_region == "gds-0033" and recover_japanese_artwork(target, receipt["files"])
         trimmed = trim_conversion_files(target / "data", receipt["files"])
         if added or trimmed or recovered_language:
             save_receipt(target, receipt)

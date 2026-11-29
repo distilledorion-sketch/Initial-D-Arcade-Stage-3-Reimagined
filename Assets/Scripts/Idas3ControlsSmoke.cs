@@ -331,6 +331,13 @@ public sealed class Idas3ControlsSmoke : MonoBehaviour
                 reason+": capture suppression leaked driving input");
         }
 
+        var unbound=Generic("unbound-online",out var wheelControls,false);
+        var selectAlias=connected;selectAlias.buttons=0x20;
+        unbound.Poll(_=>false,selectAlias,1,wheelControls);
+        Check(!unbound.RawOnlineHeld,"Unassigned wheel Select alias opened Online Battle");
+        unbound.Poll(k=>k==KeyCode.F1,selectAlias,2,wheelControls);
+        Check(unbound.RawOnlineHeld,"F1 did not open Online Battle with an unassigned wheel");
+
         var reconnect=Generic("reconnect-keyboard",out var reconnectControls);
         var latchedPad=connected;latchedPad.buttons=0x1000; // Generic first-button menu fallback.
         reconnect.CancelEdit(false);reconnect.ControllerDeviceChanged();

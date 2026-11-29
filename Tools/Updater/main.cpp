@@ -7,13 +7,14 @@
 #include <string>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <stdexcept>
 #include <algorithm>
 #include <cwctype>
 #include <regex>
 namespace fs=std::filesystem;
 using Digest=std::array<unsigned char,32>;
-struct Handle{HANDLE h=INVALID_HANDLE_VALUE;explicit Handle(HANDLE v):h(v){}~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);}Handle(const Handle&)=delete;};
+struct Handle{HANDLE h=INVALID_HANDLE_VALUE;explicit Handle(HANDLE v):h(v){}~Handle(){if(h&&h!=INVALID_HANDLE_VALUE)CloseHandle(h);}Handle(const Handle&)=delete;Handle(Handle&& other) noexcept:h(other.h){other.h=nullptr;}};
 static void require(bool ok,const char* reason){if(!ok)throw std::runtime_error(reason);}
 static std::wstring lower(std::wstring s){std::transform(s.begin(),s.end(),s.begin(),[](wchar_t c){return static_cast<wchar_t>(towlower(c));});return s;}
 // Use one extended spelling for both containment comparisons and Windows I/O.
@@ -153,12 +154,52 @@ static std::vector<Record> readRecords(std::ifstream& input,const fs::path& root
 }
 static void verifyOld(const Record& r){noLinks(r.dest);require(fs::exists(r.dest)==r.existed,"Game files changed during update preparation.");if(r.existed)require(hash(r.dest)==r.old,"Game files changed during update preparation.");}
 static uint64_t creation(HANDLE h){FILETIME a{},b{},c{},d{};require(GetProcessTimes(h,&a,&b,&c,&d)!=0,"Cannot identify the game process.");return (static_cast<uint64_t>(a.dwHighDateTime)<<32)|a.dwLowDateTime;}
-static void noOtherGame(const fs::path& game,DWORD parent,bool strict=false){
+static bool isLauncher(const wchar_t* name){
+    return !_wcsicmp(name,L"InitialDUnity.exe") || !_wcsicmp(name,L"Initial D Arcade Stage 3 Reimagined.exe");
+}
+// Retain handles to this engine's installed launchers and bundled Python.
+// An orphaned engine is valid. Never wait for a reused PID or an interactive shell.
+static std::vector<Handle> portableParents(const fs::path& root,HANDLE engine,DWORD childId,uint64_t childBirth){
+    wchar_t image[32768];DWORD size=32768;
+    if(!QueryFullProcessImageNameW(engine,0,image,&size) || _wcsicmp(fs::path(image).filename().c_str(),L"InitialDUnity.bin"))return {};
+    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));
+    require(snapshot.h!=INVALID_HANDLE_VALUE,"Cannot check the game's launch processes.");
+    std::map<DWORD,DWORD> parents;
+    PROCESSENTRY32W entry{};entry.dwSize=sizeof(entry);
+    if(Process32FirstW(snapshot.h,&entry))do{
+        parents.emplace(entry.th32ProcessID,entry.th32ParentProcessID);
+    }while(Process32NextW(snapshot.h,&entry));
+    std::vector<Handle> waiting;
+    for(auto it=parents.find(childId);it!=parents.end();){
+        const DWORD id=it->second;
+        parents.erase(it);
+        if(!id)break;
+        Handle process(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,id));
+        if(!process.h || WaitForSingleObject(process.h,0)!=WAIT_TIMEOUT)break;
+        const auto born=creation(process.h);
+        if(born>childBirth)break;
+        size=32768;
+        if(!QueryFullProcessImageNameW(process.h,0,image,&size))break;
+        const auto name=fs::path(image).filename();
+        if(!_wcsicmp(name.c_str(),L"python.exe") || isLauncher(name.c_str())){
+            const auto expected=isLauncher(name.c_str())?root/name:root/L"InitialDUnity_Data"/L"GameSetup"/L"python"/L"python.exe";
+            if(lower(canonicalExistingPath(image).wstring())!=lower(expected.wstring()))break;
+            waiting.push_back(std::move(process));
+        }else if(_wcsicmp(name.c_str(),L"powershell.exe")){
+            break;
+        }
+        childBirth=born;
+        it=parents.find(id);
+    }
+    return waiting;
+}
+static void noOtherGame(const fs::path& game,DWORD parent,bool strict=false,const std::vector<Handle>& waiting={}){
     // Recovery must also work if the interrupted copy left no executable.
     const auto directory=canonicalExistingPath(game.parent_path());
     Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));require(snapshot.h!=INVALID_HANDLE_VALUE,"Cannot check running games.");PROCESSENTRY32W entry{};entry.dwSize=sizeof entry;
     if(Process32FirstW(snapshot.h,&entry))do{if(entry.th32ProcessID==parent)continue;
-        if(_wcsicmp(entry.szExeFile,L"InitialDUnity.exe") && _wcsicmp(entry.szExeFile,L"Initial D Arcade Stage 3 Reimagined.exe"))continue;
+        if(!isLauncher(entry.szExeFile) && _wcsicmp(entry.szExeFile,L"InitialDUnity.bin"))continue;
+        if(std::any_of(waiting.begin(),waiting.end(),[&](const Handle& p){return GetProcessId(p.h)==entry.th32ProcessID;}))continue;
         Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,entry.th32ProcessID));if(!process.h){require(!strict||GetLastError()==ERROR_INVALID_PARAMETER,"Cannot check a running game. Close it before recovery.");continue;}
         wchar_t path[32768];DWORD length=32768;
         if(QueryFullProcessImageNameW(process.h,0,path,&length))require(lower(canonicalExistingPath(path).wstring())!=lower((directory/entry.szExeFile).wstring()),"Another copy of this game is running.");
@@ -323,13 +364,22 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int){
         if(pid){require(parent.h!=nullptr,"Game process unavailable.");require(creation(parent.h)==stamp,"Game process identity changed.");}
         auto lock=root/L".update-lock";noLinks(lock);lockFile.h=CreateFileW(lock.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,FILE_FLAG_DELETE_ON_CLOSE,nullptr);require(lockFile.h!=INVALID_HANDLE_VALUE,"Another update is running.");
         records=readRecords(input,root,session);
-        if(!test)noOtherGame(game,pid);
+        auto wrappers=pid?portableParents(root,parent.h,pid,stamp):std::vector<Handle>{};
+        if(!test)noOtherGame(game,pid,false,wrappers);
         // Managed preparation already hashes retained files. Verify every file
         // again after the game exits, before any write; preflight only needs
         // changed files for the verified backups. Avoid a third full-game read.
         for(const auto& r:records){if(!r.changed)continue;verifyOld(r);noLinks(r.stage);noLinks(r.backup);require(fs::file_size(r.stage)==r.size&&hash(r.stage)==r.next,"Staged game file failed verification.");if(r.existed){fs::create_directories(r.backup.parent_path());require(CopyFileW(r.dest.c_str(),r.backup.c_str(),TRUE)!=0,"Cannot back up game file.");require(hash(r.backup)==r.old,"Backup verification failed.");}}
         write(session/L"ready","Prepared");ready=true;
-        if(parent.h)require(WaitForSingleObject(parent.h,5*60*1000)==WAIT_OBJECT_0,"The game did not close; no files were replaced.");
+        if(parent.h){
+            const ULONGLONG deadline=GetTickCount64()+5*60*1000;
+            require(WaitForSingleObject(parent.h,5*60*1000)==WAIT_OBJECT_0,"The game did not close; no files were replaced.");
+            for(const auto& wrapper:wrappers){
+                const auto now=GetTickCount64();
+                const DWORD remaining=now<deadline?static_cast<DWORD>(deadline-now):0;
+                require(WaitForSingleObject(wrapper.h,remaining)==WAIT_OBJECT_0,"Game setup did not close; no files were replaced.");
+            }
+        }
         if(!test)noOtherGame(game,0);
         for(const auto& r:records)verifyOld(r);
         for(size_t i=0;i<records.size();++i){auto& r=records[i];if(!r.changed)continue;noLinks(r.dest);noLinks(r.stage);require(hash(r.stage)==r.next,"Staged file changed.");fs::create_directories(r.dest.parent_path());applied.push_back(i);require(copyInstalledFile(r.stage,r.dest),"Cannot replace a game file.");require(hash(r.dest)==r.next,"Installed file failed verification.");}

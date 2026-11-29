@@ -49,8 +49,8 @@ public static class Idas3ControllerMenuChecks
             songs.NavigateDevice(1,0,true);Check(songs.HighlightedTrackId==2&&songs.StageFilter==0,"Wheel selects songs rather than only changing stage filter");
             songs.NavigateDevice(0,1,true);Check(songs.StageFilter==1,"Optional wheel paddle changes stage");songs.Back();
             bindings.Poll(k=>false,new Idas3ControlBindings.PadState{connected=true,buttons=0x20},0);Check(bindings.OnlineHeld,"Default Select opens Online");
-            bindings.BeginEdit();bindings.TrySetDraftPad(Idas3ControlBindings.ActionId.Online,Idas3ControlBindings.PadInput.None);Check(bindings.ApplyDraft(),"Legacy empty Online binding");
-            bindings.Poll(k=>false,new Idas3ControlBindings.PadState{connected=true,buttons=0x20},1);Check(bindings.OnlineHeld,"Existing unbound profile Select fallback");
+            bindings.BeginEdit();bindings.TrySetDraftPad(Idas3ControlBindings.ActionId.Online,Idas3ControlBindings.PadInput.None);Check(bindings.ApplyDraft(),"Clear Online controller binding");
+            bindings.Poll(k=>false,new Idas3ControlBindings.PadState{connected=true,buttons=0x20},1);Check(!bindings.OnlineHeld,"Cleared Select binding still opens Online");
             bindings.Poll(k=>k==KeyCode.W||k==KeyCode.S||k==KeyCode.A||k==KeyCode.Q,default,2);
             var frame=new Idas3Native.FrameInput{thumbLX=22000,thumbLY=22000};bindings.ApplyMenu(ref frame,true);Check(frame.thumbLX==0&&frame.thumbLY==0,"Bound pedal axes do not also navigate as raw sticks");
             Check((frame.key0&(1u<<13))==0&&(frame.key0&(1u<<8))!=0&&(frame.padButtons&0x2000)!=0&&(frame.key1&(1u<<5))!=0&&(frame.key1&(1u<<8))!=0,"Mapped brake reaches native and managed Back, taking priority over accelerator");

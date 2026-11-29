@@ -16,7 +16,9 @@ namespace UnityEngine {
         public static void Save(){}
     }
     public static class Time {public static double realtimeSinceStartupAsDouble;}
+    public enum NetworkReachability { NotReachable, ReachableViaLocalAreaNetwork }
     public static class Application {
+        public static NetworkReachability internetReachability=NetworkReachability.ReachableViaLocalAreaNetwork;
         public static string dataPath=>Path.Combine(Path.GetTempPath(),"idas3-chat-fixture-unavailable");
         public static string streamingAssetsPath=>dataPath;
         public static string persistentDataPath=>dataPath;

@@ -1,4 +1,5 @@
 #include "original_vs_banner.h"
+#include "imported_course_catalog.h"
 #include "unity_ui_capture.h"
 #include <algorithm>
 #include <cmath>
@@ -158,7 +159,7 @@ void recordColumnCapture(OriginalVsBanner& banner){
 
 void importedHeaders(OriginalVsBanner& banner,const std::filesystem::path& root){
     const auto titles=NativeTextureBank::load(root/"data/original_assets/hud/imported_start_names/titles.idastex");
-    for(unsigned course=0;course<2;++course)for(unsigned direction=0;direction<2;++direction)
+    for(unsigned course=0;course<2;++course)for(unsigned direction=0;direction<7;++direction)
     for(bool night:{false,true})for(bool wet:{false,true}){
         OriginalVsBannerSetup setup;setup.course=course;setup.direction=direction;
         setup.night=night;setup.wet=wet;setup.compactHeader=true;setup.drawBackdrop=false;setup.showVersus=false;
@@ -167,12 +168,12 @@ void importedHeaders(OriginalVsBanner& banner,const std::filesystem::path& root)
         auto reference=setup;reference.course=5;banner.begin(reference);
         const auto source=banner.metadataPlacements();
         float firstHeight=0;
-        for(unsigned name=0;name<2;++name){
-            setup.customCourseName=name?"SADAMINE":"HAKONE";banner.begin(setup);
+        for(unsigned name=0;name<importedCourseDefinitions.size();++name){
+            setup.customCourseName=importedCourseDefinitions[name].name;banner.begin(setup);
             const auto title=banner.importedTitlePlacement();const auto& texture=titles.at(name);
-            check(title.height>=35&&title.height<=55,"Imported title no longer matches D3 ink height");
+            check(title.height>0&&title.height<=55,"Imported title height outside the header");
             check(std::abs(title.width/title.height-float(texture.width)/texture.height)<.0001f,"Imported title aspect ratio distorted");
-            if(!name)firstHeight=title.height;else check(title.height==firstHeight,"Longer imported name was shrunk");
+            if(!name)firstHeight=title.height;else if(name==1)check(title.height==firstHeight,"Short imported names differ in height");
             float shift=0;bool first=true;
             for(const auto& box:banner.metadataPlacements()){
                 const auto original=std::find_if(source.begin(),source.end(),[&](const auto& p){return p.chunk==box.chunk;});
@@ -180,7 +181,7 @@ void importedHeaders(OriginalVsBanner& banner,const std::filesystem::path& root)
                 check(box.top==original->top&&box.height==original->height&&box.width==original->width,"Imported condition scale/baseline differs from original");
                 if(first){shift=box.left-original->left;first=false;check(box.left>title.left+title.width,"Condition overlaps imported title");}
                 else check(std::abs(box.left-original->left-shift)<.0001f,"Imported condition spacing changed");
-                check(box.left+box.width<=640&&box.top+box.height<=55,"Imported condition clipped");
+                check(box.left+box.width<=640.001f&&box.top+box.height<=55,"Imported condition clipped");
             }
         }
     }
@@ -245,6 +246,11 @@ int main(int argc, char** argv) try {
     check(OriginalVsBanner::available(root), "Start banner assets are not imported");
     OriginalVsBanner banner;
     banner.load(root);
+    if(argc>4&&std::string(argv[4])=="--imported-headers"){
+        importedHeaders(banner,root);
+        std::cout<<"PASS "<<checks<<" imported course title and condition checks.\n";
+        return 0;
+    }
     // Keep the warning's rule, timing, pixel and aspect checks independently
     // runnable for focused validation, alongside the full localized suite.
     if(argc>4&&std::string(argv[4])=="--boost-only"){

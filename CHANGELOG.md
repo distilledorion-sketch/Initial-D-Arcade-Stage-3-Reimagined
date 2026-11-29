@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.95-community-replays.63 - November 29, 2026
+
+- Clearing the Online Battle controller binding now disables that shortcut. A failed background sign-in no longer opens the online menu during a solo race. A disconnected search stays cancelled until the driver queues again.
+- Fixed imported course names overlapping Japanese direction labels in the race intro, including Enna Skyline.
+- Japanese ROM installations now use their own artwork on Saved Data, Time Attack and ranking screens even when an older translation pack is present.
+- Fixed the Windows updater handoff when the launcher exits before the update is ready to install.
+
+Players on .62 can select **Update** in the game. If your installed version reports a missing process ID, close the game and run **Initial-D-Setup-0.3.95.63.zip** against your existing game folder.
+
 ## 0.3.95-community-replays.62 - November 28, 2026
 
 - The Japanese card-selection screen now shows the original card prompt, panels and hand icons. The scrolling background fills the widescreen margins cleanly.

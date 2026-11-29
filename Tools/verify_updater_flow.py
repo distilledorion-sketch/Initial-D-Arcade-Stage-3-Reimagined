@@ -143,12 +143,15 @@ def main():
                               contentSha256='0' * 64 if name == 'corrupt-content' else sha(content), contentBytes=content.stat().st_size)
             save(case / 'config.json', config)
             env = dict(os.environ, TEMP=str(temporary), TMP=str(temporary))
+            if name == 'full':
+                # The launcher can exit while its Unity game is still running.
+                env['IDAS3_LAUNCHER_PID'] = '2147483647'
             entry = dict(name=name, passed=False)
             report['tests'].append(entry)
             save(output / 'report.json', report)
             try:
                 with (case / 'stdout.log').open('wb') as log:
-                    process = subprocess.run([str(diagnostic / 'InitialDUnity.exe'), '-batchmode', '-nographics',
+                    process = subprocess.run([str(diagnostic / 'InitialDUnity.exe'), '-batchmode', '-nographics', '-noaudio', '-nosound',
                         '-idas3-updater-flow-smoke', str(case / 'config.json'), '-logFile', str(case / 'player.log')],
                         cwd=diagnostic, env=env, stdout=log, stderr=subprocess.STDOUT,
                         creationflags=subprocess.CREATE_NO_WINDOW, timeout=180)

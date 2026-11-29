@@ -6,11 +6,12 @@ namespace Idas3.Multiplayer
     // Service boundary only. Production session, packet parser, car validation,
     // records and LAN transport are compiled alongside this deterministic fake.
     public sealed class Idas3EosTransport : IIdas3MatchmakingTransport,
-        IIdas3QueuedMatchmakingTransport, IIdas3OnlineActivityTransport
+        IIdas3QueuedMatchmakingTransport, IIdas3OnlineActivityTransport, IIdas3MatchmakingServiceState
     {
         public string Kind=>"Online";
         internal Func<string,string[],string[],bool> ApplyStatsResets {get;set;}
         public bool Available {get;private set;}
+        public bool ServiceConnected {get;set;}=true;
         public bool Connected {get;private set;}
         public bool IsHost {get;private set;}
         public bool IsBusy {get;private set;}

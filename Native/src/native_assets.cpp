@@ -20,6 +20,11 @@ void setOriginalUiLanguage(int language){
 }
 int originalUiLanguage(){return uiLanguage.load();}
 std::filesystem::path localizedUiAssetPath(const std::filesystem::path& path){
+#ifdef IDAS3_JAPANESE_PLAYER
+    // The regional player reads native Rev C chunk and texture indices.
+    // An older translation pack in the same installation uses export indices.
+    return path;
+#else
     if(originalUiLanguage()!=1)return path;
     // Only model UI banks have a mapped counterpart. Never redirect physics,
     // courses, cars or executable data, and leave unsupported text in English.
@@ -34,6 +39,7 @@ std::filesystem::path localizedUiAssetPath(const std::filesystem::path& path){
     if(!found||relative.empty())return path;
     const auto candidate=prefix/"localization"/"ja"/"original_assets"/relative;
     return std::filesystem::is_regular_file(candidate)?candidate:path;
+#endif
 }
 namespace {
 using Reader = NativeAssetReader;

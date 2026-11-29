@@ -456,9 +456,16 @@ OriginalVsMetadataPlacement OriginalVsBanner::importedTitlePlacement() const {
     if(setup_.customCourseName.empty())return {};
     auto out=sourceTitleInkPlacement();out.chunk=-1;
     const auto index=unsigned(std::find_if(importedCourseDefinitions.begin(),importedCourseDefinitions.end(),[&](const auto& course){return course.name==setup_.customCourseName;})-importedCourseDefinitions.begin());
-    if(index==importedCourseDefinitions.size()){out.width=180;return out;}
-    const auto& image=importedTitles_.at(index);
-    out.width=out.height*float(image.width)/float(image.height);
+    const float sourceWidth=out.width;
+    out.width=index<importedCourseDefinitions.size()?out.height*float(importedTitles_.at(index).width)/float(importedTitles_.at(index).height):180.f;
+    const auto first=projectedMetadataPlacement(setup_.drawDirection?directionChunk[setup_.direction]:dayNightChunk[setup_.night]);
+    const auto last=projectedMetadataPlacement(weatherChunk[setup_.snow||setup_.course==8?2:setup_.wet?1:0]);
+    const float availableShift=640.f-(last.left+last.width);
+    const float availableWidth=std::max(1.f,std::min(sourceWidth,first.left-out.left-6.f)+availableShift);
+    if(out.width>availableWidth){
+        const float height=out.height*availableWidth/out.width;
+        out.top+=(out.height-height)*.5f;out.height=height;out.width=availableWidth;
+    }
     return out;
 }
 
@@ -470,7 +477,10 @@ OriginalVsMetadataPlacement OriginalVsBanner::metadataPlacement(int chunk) const
         out=projectedMetadataPlacement(chunk);
         if(!setup_.customCourseName.empty()){
             const auto title=importedTitlePlacement();
-            if(title.width>0)out.left+=title.width-sourceTitleInkPlacement().width;
+            // The Japanese direction quad starts inside the source title's bounds.
+            // Leave space for the full imported image before any condition text.
+            const auto first=projectedMetadataPlacement(setup_.drawDirection?directionChunk[setup_.direction]:dayNightChunk[setup_.night]);
+            out.left+=std::max(title.width-sourceTitleInkPlacement().width,title.left+title.width+6.f-first.left);
         }
         return out;
     }

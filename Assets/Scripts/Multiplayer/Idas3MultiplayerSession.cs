@@ -410,8 +410,12 @@ namespace Idas3.Multiplayer
             }
         }
         public void QuickMatch()=>QuickMatch(false);
+        internal bool OnlineQueueOffline => TransportIndex==0 &&
+            (Application.internetReachability==NetworkReachability.NotReachable ||
+             Available && transport is IIdas3MatchmakingServiceState service && !service.ServiceConnected);
         internal void QuickMatch(bool useDrivingCar)
         {
+            if(OnlineQueueOffline){ErrorText=status="The network connection is unavailable.";return;}
             OpenMenu();if(!RequireOnlineUsername()||nativeRace||DisconnectedFinish||!Available||Busy||InLobby||!(transport is IIdas3MatchmakingTransport matchmaking))return;
             if(useDrivingCar){
                 int selection=Idas3MultiplayerNative.Idas3MultiplayerCurrentCar();
@@ -932,6 +936,9 @@ namespace Idas3.Multiplayer
             // while a neutral finish blocks further race work.
             if(DisconnectedFinish){PollTransport();return;}
             if(transport==null){if(nativeRace)DisconnectRace("The network connection is unavailable.");return;}
+            if(QuickMatchPending&&!HandshakeComplete&&OnlineQueueOffline){
+                CancelQuickMatch();ErrorText=status="The network connection is unavailable.";
+            }
             PollTransport();
             if(DisconnectedFinish)return;
             if(!Available){if(nativeRace)DisconnectRace("The network connection is unavailable.");return;}

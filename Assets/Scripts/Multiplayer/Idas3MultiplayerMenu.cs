@@ -25,17 +25,17 @@ namespace Idas3.Multiplayer
         void SetChallengerSearch(bool accept){
             searchRequested=false;
             if(!accept){session.CancelQuickMatch();return;}
-            if(session.IsQuickMatching||session.InLobby||session.IsRacing||session.ChallengerPending)return;
+            if(session.IsQuickMatching||session.InLobby||session.IsRacing||session.ChallengerPending||session.OnlineQueueOffline)return;
             if(session.TransportIndex!=0&&!session.SupportsMatchmaking)session.SelectTransport(0);
             else session.OpenMenu();
             searchRequested=true;
-            if(session.RequiresOnlineUsername)SetOpen(true);
+            if(session.RequiresOnlineUsername&&!session.OnlineQueueOffline)SetOpen(true);
             UpdateChallengerSearch();
         }
         void UpdateChallengerSearch(){
             if(!searchRequested)return;
             if(session.InLobby||session.IsQuickMatching||session.IsRacing||session.DisconnectedFinish){searchRequested=false;return;}
-            if(!string.IsNullOrEmpty(session.ErrorText)){searchRequested=false;SetOpen(true,false);return;}
+            if(session.OnlineQueueOffline||!string.IsNullOrEmpty(session.ErrorText)){searchRequested=false;return;}
             if(session.RequiresOnlineUsername||!session.Available||session.Busy)return;
             searchRequested=false;
             session.QuickMatch(true);
@@ -143,8 +143,7 @@ namespace Idas3.Multiplayer
             if(session.DisconnectedFinish)OnRaceDisconnected();
         }
         public void Toggle(){SetOpen(!IsOpen);}
-        public void SetOpen(bool open)=>SetOpen(open,true);
-        void SetOpen(bool open,bool initializeSession)
+        public void SetOpen(bool open)
         {
             // A terminal disconnect can only be dismissed by leaving the room.
             if(DisconnectedFinishVisible||ResultsVisible||session!=null&&session.StateName=="Returning")open=true;
@@ -155,7 +154,7 @@ namespace Idas3.Multiplayer
             EndChatEditing();EndUsernameTyping();usernameOpen=false;
             controllerFocus.Reset();codeEditing=false;scrollDragging=false;playerDetails=false;playerDetailsNotice="";
             if(open){
-                if(initializeSession&&!DisconnectedFinishVisible)session?.OpenMenu();
+                if(!DisconnectedFinishVisible)session?.OpenMenu();
                 if(session!=null&&session.RequiresOnlineUsername)BeginUsername();
                 previousCursorVisible=Cursor.visible;previousCursorLock=Cursor.lockState;
                 Cursor.lockState=CursorLockMode.None;Cursor.visible=true;

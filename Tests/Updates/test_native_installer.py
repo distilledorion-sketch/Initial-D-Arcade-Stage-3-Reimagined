@@ -43,7 +43,32 @@ def changed_plan_paths(plan):
         path=read_string();changed=data[offset];offset+=74
         if changed:paths.append(path.replace('\\','/'))
     return paths
-def case(name,patch=False,mutate=None,damage=False,missing=False,locked=False,tamper=False,concurrent=False,restart=False,good=False,bad_hash=False,rollback_failure=False):
+def wait_for_file(path, timeout=10):
+    deadline=time.monotonic()+timeout
+    while not path.exists() and time.monotonic()<deadline:time.sleep(.05)
+    assert path.exists(),path
+
+def start_portable(game):
+    from shutil import copyfile
+    name='Initial D Arcade Stage 3 Reimagined.exe'
+    launcher=proof/name
+    worker=proof/'PortableWorker.exe'
+    if not launcher.exists():
+        subprocess.run([csc,'/nologo','/target:winexe','/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
+                        '/out:'+str(launcher),root/'Tools/GameSetup/PortableLauncher.cs'],check=True)
+        subprocess.run([csc,'/nologo','/out:'+str(worker),root/'Tests/Updates/PortableWorker.cs'],check=True)
+    setup=game/'InitialDUnity_Data/GameSetup'
+    (setup/'python').mkdir(parents=True)
+    copyfile(worker,setup/'python/python.exe')
+    copyfile(child,game/'InitialDUnity.bin')
+    copyfile(launcher,game/name)
+    copyfile(launcher,game/'InitialDUnity.exe')
+    receipt=game/'InitialDUnity_Data/StreamingAssets/IDAS3/disc-receipt.json'
+    receipt.parent.mkdir(parents=True,exist_ok=True);receipt.write_text('{}')
+    (setup/'Play.ps1').write_text("& (Join-Path $PSScriptRoot 'python/python.exe')\nexit $LASTEXITCODE\n")
+    return subprocess.Popen([str(game/name),'-idas3-test-silent'],cwd=game,creationflags=subprocess.CREATE_NO_WINDOW)
+
+def case(name,patch=False,mutate=None,damage=False,missing=False,locked=False,tamper=False,concurrent=False,restart=False,good=False,bad_hash=False,rollback_failure=False,portable=None):
     folder=base/name;game=folder/'game space 日本';session=folder/'session space';game.mkdir(parents=True);session.mkdir();(folder/'ISOLATED_UPDATE_TEST.txt').write_text('Disposable native installer fixture')
     original={**{k:b'old '+v for k,v in required.items()},'InitialDUnity_Data/StreamingAssets/retained.bin':b'unchanged scenery','userdata/card.json':b'save','custom-music/song.mp3':b'music','replays/test.idreplay':b'replay',**rom_files}
     target={**required,'InitialDUnity_Data/StreamingAssets/retained.bin':b'unchanged scenery','READ ME.txt':b'new readme'}
@@ -62,10 +87,11 @@ def case(name,patch=False,mutate=None,damage=False,missing=False,locked=False,ta
         for n,v in entries:z.writestr(n,v)
     parent=None;pid=0;stamp=0;handle=None;proc=None;failed_restore=None
     if restart or concurrent or rollback_failure:
-        parent=subprocess.Popen([str(game/'InitialDUnity.exe'),'-wait'],cwd=game,creationflags=subprocess.CREATE_NO_WINDOW)
-        deadline=time.time()+10
-        while not (game/'parent.txt').exists() and time.time()<deadline:time.sleep(.05)
+        parent=start_portable(game) if portable else subprocess.Popen([str(game/'InitialDUnity.exe'),'-wait'],cwd=game,creationflags=subprocess.CREATE_NO_WINDOW)
+        wait_for_file(game/'parent.txt')
         pid,stamp=map(int,(game/'parent.txt').read_text().split())
+        if portable=='orphaned':
+            parent.terminate();parent.wait(timeout=10)
     staged=subprocess.run([str(driver),str(game),str(session),('0'*64 if bad_hash else hashlib.sha256(archive.read_bytes()).hexdigest()),'patch' if patch else 'full','1.0.0','1.0.1',str(pid),str(stamp)],capture_output=True,text=True)
     if locked:
         handle=kernel.CreateFileW(str(game/'UnityPlayer.dll'),0x80000000,1,None,3,0,None);assert handle not in (None,invalid_handle)
@@ -79,7 +105,7 @@ def case(name,patch=False,mutate=None,damage=False,missing=False,locked=False,ta
                 deadline=time.time()+15
                 while not (session/'ready').exists() and proc.poll() is None and time.time()<deadline:time.sleep(.05)
                 assert (session/'ready').exists(),(name,(session/'error.txt').read_text() if (session/'error.txt').exists() else '')
-                assert parent.poll() is None
+                assert portable=='orphaned' or parent.poll() is None
                 assert (game/'UnityPlayer.dll').read_bytes()==original['UnityPlayer.dll'],'Wrote before process exit'
                 assert_lease_held(session)
                 # A second helper must not classify the active session as safe
@@ -99,7 +125,12 @@ def case(name,patch=False,mutate=None,damage=False,missing=False,locked=False,ta
                     assert failed_restore in original,'Rollback test requires an existing file'
                     (session/'backup'/failed_restore).write_bytes(b'corrupt recovery backup')
                     (session/'stage'/changed[1]).write_bytes(b'corrupt later payload')
-                (game/'release-parent').write_text('exit');parent.wait(timeout=10)
+                (game/'release-parent').write_text('exit')
+                if portable:
+                    wait_for_file(game/'worker-draining')
+                    assert proc.poll() is None and (game/'UnityPlayer.dll').read_bytes()==original['UnityPlayer.dll']
+                    (game/'release-worker').touch()
+                parent.wait(timeout=10)
             stdout,stderr=proc.communicate(timeout=30);code=proc.returncode;output=stderr.decode(errors='replace')
             if (session/'error.txt').exists():output+=(session/'error.txt').read_text()
             terminal=json.loads((session/'result.json').read_text())
@@ -123,6 +154,7 @@ def case(name,patch=False,mutate=None,damage=False,missing=False,locked=False,ta
     finally:
         if handle:kernel.CloseHandle(handle)
         if proc and proc.poll() is None:proc.kill();proc.wait(timeout=10)
+        if portable:(game/'release-parent').touch();(game/'release-worker').touch()
         if parent and parent.poll() is None:(game/'release-parent').write_text('exit');parent.wait(timeout=10)
 case('full',good=True)
 case('bad-checksum',bad_hash=True)
@@ -145,6 +177,8 @@ case('rollback-locked',locked=True)
 case('concurrent',concurrent=True)
 case('concurrent-retained-same-metadata',concurrent='InitialDUnity_Data/StreamingAssets/retained.bin')
 case('process-handoff-restart',restart=True,good=True)
+case('portable-launcher-still-running',portable='live',restart=True,good=True)
+case('portable-launcher-already-exited',portable='orphaned',restart=True,good=True)
 case('rollback-failure-keeps-recovery',rollback_failure=True)
 def reject_overlapping_session(name,session_inside_game):
     folder=base/name

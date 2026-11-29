@@ -69,6 +69,27 @@ internal static class OnlineSessionDriver
         }
     }
     static void QueueCancellationAndErrors(){
+        using(var f=new Fixture()){
+            try {
+                UnityEngine.Application.internetReachability=UnityEngine.NetworkReachability.NotReachable;
+                f.Session.QuickMatch();
+                Check(f.Transport.Starts==0&&!f.Session.QuickMatchPending,"Offline Quick Match leaves the queue idle");
+                UnityEngine.Application.internetReachability=UnityEngine.NetworkReachability.ReachableViaLocalAreaNetwork;
+                f.Session.QuickMatch();f.Transport.AttachRoom();
+                UnityEngine.Application.internetReachability=UnityEngine.NetworkReachability.NotReachable;
+                f.Session.BeforeFrame();
+                Check(!f.Session.QuickMatchPending&&!f.Session.InLobby&&!f.Session.IsQuickMatching,"Losing connectivity releases an assigned queue room");
+                UnityEngine.Application.internetReachability=UnityEngine.NetworkReachability.ReachableViaLocalAreaNetwork;
+                f.Session.BeforeFrame();
+                Check(f.Transport.Starts==1&&!f.Session.IsQuickMatching,"Reconnecting does not requeue a solo driver");
+                f.Session.QuickMatch();
+                Check(f.Transport.Starts==2&&f.Session.IsQuickMatching,"An explicit Quick Match works after reconnection");
+                f.Transport.ServiceConnected=false;f.Session.BeforeFrame();
+                Check(!f.Session.QuickMatchPending&&!f.Session.IsQuickMatching,"Loss of EOS sign-in cancels the queue with the network adapter still connected");
+                f.Transport.ServiceConnected=true;f.Session.BeforeFrame();
+                Check(f.Transport.Starts==2&&!f.Session.IsQuickMatching,"Restoring EOS sign-in does not requeue the driver");
+            } finally { UnityEngine.Application.internetReachability=UnityEngine.NetworkReachability.ReachableViaLocalAreaNetwork; }
+        }
         foreach(bool helloArrived in new[]{false,true}){
             using(var f=new Fixture()){
                 int notices=0;f.Session.ChallengerFound+=()=>++notices;

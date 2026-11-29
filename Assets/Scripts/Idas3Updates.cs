@@ -342,20 +342,8 @@ public sealed class Idas3Updates : MonoBehaviour
         string helper=Path.Combine(session,"install.exe");
         File.WriteAllBytes(Idas3UpdatePaths.FileSystemPath(helper),helperAsset.bytes);
         int parentId;long parentTime;
-#if IDAS3_PORTABLE_PLAYER
-        // The public launcher waits for the engine and every setup child to exit.
-        if(!int.TryParse(Environment.GetEnvironmentVariable("IDAS3_LAUNCHER_PID"),out parentId))
-            throw new IOException("Start the game using Initial D Arcade Stage 3 Reimagined.exe to install updates.");
-        using(var launcher=System.Diagnostics.Process.GetProcessById(parentId)){
-            string path=Path.GetFullPath(launcher.MainModule.FileName);
-            if(!string.Equals(path,Path.Combine(root,"InitialDUnity.exe"),StringComparison.OrdinalIgnoreCase) &&
-               !string.Equals(path,Path.Combine(root,"Initial D Arcade Stage 3 Reimagined.exe"),StringComparison.OrdinalIgnoreCase))
-                throw new IOException("The running launcher is outside this installation.");
-            parentTime=launcher.StartTime.ToUniversalTime().ToFileTimeUtc();
-        }
-#else
+        // The engine stays alive until the installer signals ready, even if its launcher has exited.
         using(var current=System.Diagnostics.Process.GetCurrentProcess()){parentId=current.Id;parentTime=current.StartTime.ToUniversalTime().ToFileTimeUtc();}
-#endif
         Message="Checking game files and preparing the update…";
         int checkedFiles=0,totalFiles=0;
         var preparation=Task.Run(()=>Idas3UpdateStaging.Prepare(root,session,archive,downloadHash,usingPatch,InstalledVersion,AvailableVersion,parentId,parentTime,json=>JsonUtility.FromJson<Idas3UpdateStaging.Patch>(json),

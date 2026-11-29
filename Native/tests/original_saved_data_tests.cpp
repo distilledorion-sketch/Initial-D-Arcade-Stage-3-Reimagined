@@ -10,6 +10,18 @@ unsigned checks=0;void check(bool b,const char* s){++checks;if(!b)throw std::run
 void picture(std::filesystem::path path,const std::vector<unsigned>& pixels,int width=640,int height=480){std::ofstream f(path,std::ios::binary);f<<"P6\n"<<width<<' '<<height<<"\n255\n";for(auto p:pixels){char b[]{char(p>>16),char(p>>8),char(p)};f.write(b,3);}}
 int main(int argc,char** argv){try{
  if(argc<3)throw std::runtime_error("Usage: original_saved_data_tests root output");setOriginalUiLanguage(argc>3?std::stoi(argv[3]):0);std::filesystem::path root=argv[1],out=argv[2];std::filesystem::create_directories(out);
+ {
+  const auto data=std::filesystem::absolute(out)/"upgrade-fixture/data";
+  const auto bank=std::filesystem::path("original_assets/saved_data/cardcheck/cardcheck.idasmesh");
+  const auto legacy=data/"localization/ja"/bank;
+  std::filesystem::create_directories(legacy.parent_path());
+  std::ofstream(legacy).put('x');
+#ifdef IDAS3_JAPANESE_PLAYER
+  check(localizedUiAssetPath(data/bank)==data/bank,"Legacy translation overrides Japanese ROM asset indices");
+#else
+  check(localizedUiAssetPath(data/bank)==(originalUiLanguage()==1?legacy:data/bank),"English ROM ignores the selected artwork language");
+#endif
+ }
  auto profile=makeOriginalFreshBattleProfile();profile.setu(16,0);profile.setu(40,0);profile.setu(76,5);for(unsigned i=0;i<5;++i)profile.setu(44+i*4,162);profile.setu(72,5000);profile.setu(1140,50);profile.setu(1180,3);profile.setByte(161,1);
  registerOriginalPersonalTimeAttackRecord(profile,originalRecordPartition(6,false),1185888,0,{});
  OriginalSavedData screen;screen.load(root);screen.begin(profile);for(unsigned i=0;i<16;++i)screen.advance(profile);check(screen.ready(),"Saved Data entry fade never completed");
