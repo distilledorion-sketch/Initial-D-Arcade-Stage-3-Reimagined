@@ -54,6 +54,9 @@ const OriginalChaseFrame& OriginalChaseCamera::update(Vec3 actor,Vec3 targetAngl
     //09DA80: T(world anchor), RY, RX, RZ, T(filtered local offset).
     auto m=original::originalActorMatrix({anchor.x,anchor.y,anchor.z},{angles_.x,angles_.y,angles_.z},trig_);
     original::translateOriginalMatrix(m,{localOffset_.x,localOffset_.y,localOffset_.z});
+    // 09D11C filters the camera offset from -1 (bumper) to 4.6 (chase).
+    // Carry its actual position across reversals and between rendered ticks.
+    frame_.chaseFraction=std::clamp((localOffset_.z+1.f)/5.6f,0.f,1.f);
     frame_.cameraWorld=m;const auto& v=m.elements;
     frame_.eye={v[12],v[13],v[14]};frame_.target={v[12]-v[8],v[13]-v[9],v[14]-v[10]};frame_.up={v[4],v[5],v[6]};
     //09D100 rounds the original full angle to integer phase for1D09E0.

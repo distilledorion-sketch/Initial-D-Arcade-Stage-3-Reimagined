@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.95-community-replays.66 - November 29, 2026
+
+- Fixed the player car disappearing when switching between bumper and chase views. The camera now moves over the outside of the car, including when you reverse the switch midway.
+- Fixed road surfaces clipping at wide field-of-view settings and seeing through nearby opponents when cars overlap.
+
 ## 0.3.95-community-replays.65 - November 29, 2026
 
 Adjusted the Mode Select music to bring the stereo backing parts down and make the bass and percussion easier to hear. Players on .58 and .64 get a smaller download through the in-game updater.

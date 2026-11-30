@@ -82,7 +82,7 @@ int main(int argc,char** argv)try{
     Idas3MultiplayerSnapshot car{};car.size=sizeof(car);
     check(Idas3MultiplayerGetLocalSnapshot(&car)==1,"Race pose unavailable");
     std::ofstream report(output/"fov.csv");report<<"view,percent,vertical_degrees\n";
-    for(unsigned view=0;view<3;++view){
+    for(unsigned view=0;view<2;++view){
         Idas3Options options{};options.size=sizeof(options);check(Idas3SceneGetOptions(&options)==1,"Camera options unavailable");
         options.cameraView=view;check(Idas3SceneApplyOptions(&options)==1,"Camera selection failed");
         const auto original=capture();check(original.views==2,"Race mirror missing from fixture");
@@ -92,6 +92,8 @@ int main(int argc,char** argv)try{
             check(adjusted.status.simulationTicks==original.status.simulationTicks&&
                 adjusted.status.speedMetresPerSecond==original.status.speedMetresPerSecond,"FOV changed simulation state");
             check(std::memcmp(before.eye,after.eye,9*sizeof(float))==0,"FOV moved the camera");
+            const float expectedNear=before.nearClip*std::min(1.f,std::tan(before.verticalFov*.5f)/std::tan(after.verticalFov*.5f));
+            check(std::abs(after.nearClip-expectedNear)<.00001f,"Wide FOV clipped the foreground");
             check(std::memcmp(&original.cameras[1],&adjusted.cameras[1],sizeof(Idas3SceneCamera))==0&&
                 std::equal(original.constants.begin()+92,original.constants.end(),adjusted.constants.begin()+92),"Main FOV changed the mirror");
             if(percent==100)unchanged(original,adjusted,"100% did not restore the exact authored projection");

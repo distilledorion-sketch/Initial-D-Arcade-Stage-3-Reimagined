@@ -835,6 +835,7 @@ int IDAS3_UNITY_CALL Idas3ReplayOpponentStart(int car,int enemy,const uint32_t* 
             a.rivalTextures=NativeTextureBank::load(a.root/"data/original_assets/cars"/folder/"textures/textures.idastex");
             a.rivalPresentation=CarPresentation::loadPlayerProfile(a.root,profile);a.rivalPresentation.applyMaterials(a.rivalModel);
             a.rivalPlate=OriginalNumberPlate::load(a.root,unsigned(car));a.rivalPlate.setPlayerProfile(profile);a.loadedRivalCar=car;a.loadedRivalEnemy=-2;
+            a.cacheRivalCameraBounds(a.rivalPresentation.profilePlateAssembly());
         }
         a.replayOpponent=true;a.rivalVisible=true;a.texturesPending=true;return 1;
     }catch(const std::exception& e){unityError(e.what());return 0;}

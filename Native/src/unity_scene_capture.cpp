@@ -86,7 +86,7 @@ void UnitySceneCapture::capture(const Renderer& r,const Mesh& mesh,Vec3 eye,Vec3
     frame_.cameras[1]={};
     if(frame_.viewCount==2){auto& c=frame_.cameras[1];
         std::memcpy(c.eye,&rear->eye,12);std::memcpy(c.target,&rear->target,12);std::memcpy(c.up,&rear->up,12);
-        c.verticalFov=rear->verticalFieldOfView;c.aspect=5;c.nearClip=.2f;c.farClip=5000;c.leftHanded=1;
+        c.verticalFov=rear->verticalFieldOfView;c.aspect=5;c.nearClip=rear->nearClip;c.farClip=5000;c.leftHanded=1;
         c.viewport[0]=ox+rear->left*fit;c.viewport[1]=oy+rear->top*fit;c.viewport[2]=rear->width*fit;c.viewport[3]=rear->height*fit;
     }
     Color sky=night?Color{.025f,.045f,.075f,1}:wet?Color{.25f,.31f,.36f,1}:Color{.34f,.43f,.50f,1};

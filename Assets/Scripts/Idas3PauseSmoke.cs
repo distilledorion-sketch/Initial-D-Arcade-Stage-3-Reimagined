@@ -119,6 +119,9 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
         Check(options.Current.controllerResponse==0&&Idas3Native.Idas3SceneGetControllerResponse()==0,"Fresh game did not default to Flycast gamepad response");
         Check(host.ControllerDevices.Select("keyboard"),"Could not isolate injected pause controls");yield return Frames(3);driving=true;pulse=116;
         yield return Until(()=>((host.Status.flags&1)==0)&&host.Status.simulationTicks>200,35,"Offline race did not start");
+        if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-close-opponent-check")>=0){
+            yield return CloseOpponentChecks();Finish(true,null);yield break;
+        }
         if(FocusGapCheck){yield return FocusGapChecks();Finish(true,null);yield break;}
         if(FovCheck){yield return FovChecks();Finish(true,null);yield break;}
         if(NaturalCameraCheck){yield return NaturalCameraChecks();Finish(true,null);yield break;}
@@ -160,7 +163,7 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
     private NativeOptions CameraOptions(){var value=new NativeOptions{size=(uint)Marshal.SizeOf<NativeOptions>()};Check(Idas3SceneGetOptions(ref value)==1&&value.version==1,"Camera options unavailable");return value;}
     private static bool Finite(float value)=>!float.IsNaN(value)&&!float.IsInfinity(value);
     private static bool Finite(Vector3 value)=>Finite(value.x)&&Finite(value.y)&&Finite(value.z);
-    private Idas3PreRaceSmoke.PreRaceStatus CheckCamera(uint expected){
+    private Idas3PreRaceSmoke.PreRaceStatus CheckCamera(uint expected,bool settled=true){
         var state=new Idas3PreRaceSmoke.PreRaceStatus{size=(uint)Marshal.SizeOf<Idas3PreRaceSmoke.PreRaceStatus>()};
         Check(Idas3SceneGetPreRaceStatus(ref state)==1&&state.version==1,"Camera scene status unavailable");
         Check(CameraOptions().cameraView==expected&&state.cameraView==expected,"Camera mode was collapsed or did not reach the native renderer");
@@ -168,11 +171,11 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
         Check(Finite(camera.eye)&&Finite(camera.target)&&Finite(camera.up)&&Finite(camera.verticalFov)&&Finite(camera.aspect)&&Finite(camera.nearClip)&&Finite(camera.farClip),"Camera frame contains a nonfinite value");
         Check((camera.target-camera.eye).sqrMagnitude>.000001f&&camera.up.sqrMagnitude>.1f&&camera.verticalFov>0&&camera.verticalFov<Mathf.PI&&camera.nearClip>0&&camera.farClip>camera.nearClip,"Camera frame has an invalid view or projection");
         var unityCamera=host.GetComponent<Camera>();Check(Finite(unityCamera.transform.position)&&Finite(unityCamera.transform.forward)&&unityCamera.fieldOfView>0&&unityCamera.fieldOfView<179,"Unity did not receive a usable camera");
-        Check(expected==0?state.playerRanges==0:state.playerRanges>0,expected==0?"Bumper view unexpectedly draws the player car":"External camera omitted the player car");
+        if(settled)Check(expected==0?state.playerRanges==0:state.playerRanges>0,expected==0?"Bumper view unexpectedly draws the player car":"External camera omitted the player car");
         return state;
     }
-    private void RecordCamera(string name,string imageHash=null){
-        var view=CameraOptions().cameraView;var state=CheckCamera(view);var camera=host.GetComponent<Idas3SceneRenderer>().CurrentFrame.mainCamera;
+    private void RecordCamera(string name,string imageHash=null,bool settled=true){
+        var view=CameraOptions().cameraView;var state=CheckCamera(view,settled);var camera=host.GetComponent<Idas3SceneRenderer>().CurrentFrame.mainCamera;
         cameraObservations.Add(new CameraObservation{name=name,imageSha256=imageHash,view=view,playerRanges=state.playerRanges,simulationTicks=host.Status.simulationTicks,eye=camera.eye,target=camera.target,up=camera.up,verticalFov=camera.verticalFov});
     }
     private void SetRuntimeCamera(uint view){
@@ -188,33 +191,35 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
         Check(Mathf.Abs(actual.nearClip-expected.nearClip)<=.000001f,name+" near clip changed after returning from Natural");
         Check(Mathf.Abs(actual.aspect-expected.aspect)<=.000001f,name+" aspect changed after returning from Natural");
     }
-    private IEnumerator CameraControl(uint expected,bool controller=false){
-        // The cabinet samples held buttons on simulation ticks. A single render
-        // frame on an uncapped or hidden desktop can contain zero cabinet ticks.
+    private IEnumerator CameraControl(uint expected,bool controller=false,bool reverseEarly=false){
         var scene=host.GetComponent<Idas3SceneRenderer>();
-        float startFov=scene.CurrentFrame.mainCamera.verticalFov;
-        int visible=0,hidden=0;bool moving=false;
-        void Sample(){
-            var camera=scene.CurrentFrame.mainCamera;
-            float depth=scene.DiagnosticNearestPlayerBodyDepth();
-            if(float.IsPositiveInfinity(depth))++hidden;
-            else{
-                ++visible;
-                Check(depth>=camera.nearClip-.002f,"View Change exposed the inside of the player car");
-            }
-            moving|=Mathf.Abs(camera.verticalFov-startFov)>.001f;
-        }
+        int middle=0,bodyInFrame=0;bool captured=false;
         ulong start=host.Status.simulationTicks;
-        float deadline=Time.realtimeSinceStartup+6f;
+        float deadline=Time.realtimeSinceStartup+8f;
+        // The source filters its lens and offset with the same coefficient.
+        // Use the lens to locate intermediate frames independently of body draws.
         do{
-            Sample();
+            float fraction=(scene.CurrentFrame.mainCamera.verticalFov-1.0704685f)/(1.2333659f-1.0704685f);
+            bool submitted=scene.DiagnosticPlayerBody(out bool inside,out bool onScreen);
+            Check(!inside,"View Change entered the player car at "+fraction);
+            if(fraction>.16f&&fraction<.95f){
+                ++middle;
+                Check(submitted,"Player car disappeared mid-switch at "+fraction);
+                if(onScreen){
+                    ++bodyInFrame;
+                    if(!captured&&fraction>.4f&&fraction<.85f){
+                        captured=true;
+                        yield return CaptureCamera("switch-"+expected+"-"+start,false);
+                    }
+                }
+            }
             if(host.Status.simulationTicks<start+4){if(controller)padPulse=0x8000;else pulse=67;}
             yield return null;
             Check(Time.realtimeSinceStartup<deadline,"Camera transition stopped advancing");
-        }while(host.Status.simulationTicks<start+42);
-        CheckCamera(expected);
-        Check(moving&&visible>0&&hidden>0,"View Change did not cover both visible and hidden car frames");
-        Debug.Log("Camera clearance toward view "+expected+" passed on "+visible+" visible and "+hidden+" hidden frames");
+        }while(host.Status.simulationTicks<start+(reverseEarly?7UL:42UL));
+        if(!reverseEarly)CheckCamera(expected);
+        Check(middle>0&&bodyInFrame>0,"External car never entered the frame during View Change");
+        Debug.Log("View Change toward "+expected+" drew the car on all "+middle+" intermediate samples; visible geometry on "+bodyInFrame);
     }
     private IEnumerator NaturalCameraChecks(){
         yield return Until(()=>host.Status.racePhase==2,15,"Race camera fixture did not start");
@@ -232,6 +237,7 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
         Check(Idas3Native.Idas3SceneApplyOptions(ref invalid)!=1&&CameraOptions().cameraView==1,"Retired view accepted");
         menu.SetOpen(false);
         yield return CameraControl(0);yield return CameraControl(1,true);
+        yield return CameraControl(0,false,true);yield return CameraControl(1,true);
         Check(options.Current.defaultCamera==1,"View Change changed the default");
     }
     private static Matrix4x4 ReadNativeProjection(IntPtr words,int view=0){
@@ -270,7 +276,9 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
                 float expected=percent==100?camera.verticalFov:Mathf.Clamp(2*Mathf.Atan(Mathf.Tan(camera.verticalFov*.5f)*(percent/100f)),30*Mathf.Deg2Rad,120*Mathf.Deg2Rad);
                 Check(Mathf.Abs(actual.verticalFov-expected)<.00001f,"FOV percent did not scale the authored aperture for view "+view);
                 Check((actual.eye-camera.eye).sqrMagnitude<.00000001f&&(actual.target-camera.target).sqrMagnitude<.00000001f&&(actual.up-camera.up).sqrMagnitude<.00000001f,"FOV changed the frozen camera pose");
-                Check(actual.viewport==camera.viewport&&actual.aspect==camera.aspect&&actual.nearClip==camera.nearClip&&actual.farClip==camera.farClip,"FOV changed viewport, aspect or clipping planes");
+                Check(actual.viewport==camera.viewport&&actual.aspect==camera.aspect&&actual.farClip==camera.farClip,"FOV changed viewport, aspect or far plane");
+                float expectedNear=camera.nearClip*Mathf.Min(1f,Mathf.Tan(camera.verticalFov*.5f)/Mathf.Tan(actual.verticalFov*.5f));
+                Check(Mathf.Abs(actual.nearClip-expectedNear)<.00001f,"Wide FOV expanded the near rectangle into the road");
                 Check(frame.width==baseline.width&&frame.height==baseline.height&&frame.viewCount==baseline.viewCount,"FOV changed the render canvas or mirror ownership");
                 Matrix4x4 nativeVp=ReadNativeProjection(frame.frameConstants);
                 float projectionError=MatrixError(unity.projectionMatrix*unity.worldToCameraMatrix,nativeVp),cullingError=MatrixError(unity.cullingMatrix,nativeVp);
@@ -291,6 +299,43 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
         Check(Idas3GameOptions.Equivalent(original,options.Current)&&JsonUtility.ToJson(host.ControlBindings.Current)==bindings,"FOV checks changed unrelated preferences or controls");
         Check(host.Status.simulationTicks==frozen&&options.Current.cameraFovPercent==100,"Restoring default FOV altered the race clock");
         Observe("fov-restored-default-paused");
+    }
+    private IEnumerator CloseOpponentChecks(){
+        driving=false;
+        var config=new Idas3MultiplayerConfig{size=(uint)Marshal.SizeOf<Idas3MultiplayerConfig>(),version=1,remoteCar=8,automatic=1};
+        Check(Idas3MultiplayerNative.Idas3MultiplayerStart(ref config)==1,"Could not start the local opponent-camera fixture");
+        SetRuntimeCamera(0);
+        var local=new Idas3CarSnapshot{size=(uint)Marshal.SizeOf<Idas3CarSnapshot>()};
+        Check(Idas3MultiplayerNative.Idas3MultiplayerGetLocalSnapshot(ref local)==1,"Local car pose unavailable");
+        var remote=local;remote.car=config.remoteCar;
+        var scene=host.GetComponent<Idas3SceneRenderer>();
+        foreach(int percent in new[]{100,200}){
+            Check(Idas3Native.Idas3SceneSetCameraFov(percent)==1,"Could not set the contact test FOV");
+            remote.body=local.body+Vector3.up*50;remote.actor=remote.body+(local.actor-local.body);++remote.sequence;
+            Check(Idas3MultiplayerNative.Idas3MultiplayerApplyRemoteSnapshot(ref remote)==1,"Could not move the opponent clear");
+            yield return Frames(4);
+            var baseline=scene.CurrentFrame.mainCamera;
+            var mirror=scene.CurrentFrame.mirrorCamera;
+            var direction=(baseline.target-baseline.eye).normalized;
+            foreach(float distance in new[]{8f,2.5f,0f,8f}){
+                remote.body=baseline.eye+direction*distance-Vector3.up*.55f;
+                remote.actor=remote.body+(local.actor-local.body);++remote.sequence;
+                Check(Idas3MultiplayerNative.Idas3MultiplayerApplyRemoteSnapshot(ref remote)==1,"Could not place the opponent");
+                yield return Frames(4);
+                var camera=scene.CurrentFrame.mainCamera;
+                Check(CheckCamera(0).rivalRanges>0,"Contact hid the opponent car");
+                Check(Vector3.Dot(direction,(camera.target-camera.eye).normalized)>.9999f,"Contact rotated the driving camera");
+                yield return CaptureCamera("opponent-"+percent+"-"+distance.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture));
+                if(distance==0f)Check(camera.eye.y>baseline.eye.y+.25f,"The driving eye remained inside the opponent");
+                if(distance==8f)Check((baseline.eye-camera.eye).sqrMagnitude<.000001f&&baseline.nearClip==camera.nearClip,"The camera failed to return after contact");
+            }
+            remote.body=mirror.eye-Vector3.up*.55f;
+            remote.actor=remote.body+(local.actor-local.body);++remote.sequence;
+            Check(Idas3MultiplayerNative.Idas3MultiplayerApplyRemoteSnapshot(ref remote)==1,"Could not arrange mirror contact");
+            yield return Frames(4);
+            Check(scene.CurrentFrame.viewCount==2&&scene.CurrentFrame.mirrorCamera.eye.y>mirror.eye.y+.25f,"The rear camera remained inside the opponent");
+        }
+        Check(Idas3MultiplayerNative.Idas3MultiplayerLeave()==1,"Could not leave opponent-camera fixture");
     }
     private IEnumerator OptionsChecks(Idas3MultiplayerSession session=null){
         Idas3WheelFeedbackChecks.Run(root);
@@ -560,12 +605,12 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
         Check(session.IsRacing&&session.RaceReleased,"Online race was interrupted");Check(session.LocalSnapshot.raceTicks>local+45&&session.RemoteSnapshot.raceTicks>remote+45,"Both source clocks must advance during options/focus loss");
         Check(session.RemoteSnapshotsReceived>received+15&&session.SnapshotsSent>sent+15,"Snapshot exchange stopped while options open/unfocused");Observe(name+"-after",session);
     }
-    private IEnumerator CaptureCamera(string name){
+    private IEnumerator CaptureCamera(string name,bool settled=true){
         lastCameraCaptureHash=null;
-        if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-pause-no-capture")>=0){RecordCamera(name);yield break;}
+        if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-pause-no-capture")>=0){RecordCamera(name,null,settled);yield break;}
         // Manual Camera.Render and synchronous ReadPixels work without a
         // visible window; no IMGUI or window-present callback is needed.
-        yield return Frames(1);
+        if(settled)yield return Frames(1);
         var camera=host.GetComponent<Camera>();var scene=host.GetComponent<Idas3SceneRenderer>();var ui=host.GetComponent<Idas3UnityUi>();
         var previous=camera.targetTexture;var previousActive=RenderTexture.active;RenderTexture target=null;Texture2D image=null;
         try{
@@ -576,9 +621,14 @@ public sealed class Idas3PauseSmoke : MonoBehaviour
             RenderTexture.active=target;image=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);image.Apply();
             int visible=0;foreach(var pixel in image.GetPixels32())if(Math.Max(pixel.r,Math.Max(pixel.g,pixel.b))>24)++visible;
             Check(visible>image.width*image.height/100,"Camera comparison capture is blank");
+            if(name=="fov-view-0-200"){
+                // The nearest strip of asphalt on the start straight used to become solid sky.
+                var road=image.GetPixels(image.width*35/100,image.height/100,image.width*30/100,4);
+                Check(Array.Exists(road,p=>p!=road[0]),"Wide bumper view clipped the foreground road");
+            }
             string file="camera-"+name+".png";byte[] png=image.EncodeToPNG();File.WriteAllBytes(Path.Combine(root,file),png);captures.Add(file);
             using(var hash=SHA256.Create())lastCameraCaptureHash=BitConverter.ToString(hash.ComputeHash(png)).Replace("-","").ToLowerInvariant();
-            RecordCamera(name,lastCameraCaptureHash);
+            RecordCamera(name,lastCameraCaptureHash,settled);
         }finally{
             RenderTexture.active=previousActive;camera.targetTexture=previous;scene.ApplyFrame();ui.ApplyFrame();
             if(image!=null)Destroy(image);if(target!=null){target.Release();Destroy(target);}

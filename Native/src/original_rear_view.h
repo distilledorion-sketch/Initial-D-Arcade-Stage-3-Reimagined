@@ -6,6 +6,7 @@ namespace idas3 {
 struct OriginalRearViewFrame {
     Vec3 eye{},target{},up{0,1,0};
     original::OriginalMatrix cameraWorld;
+    float nearClip=.2f;
     // 063FD2 passes tile rectangle 5,1,14,2 to 0242C0 (32-pixel tiles).
     static constexpr float left=160,top=32,width=320,height=64;
     // 064044 stores phase2367; 1D09E0 truncates its half-phase to1183.

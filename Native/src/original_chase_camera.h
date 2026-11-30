@@ -8,6 +8,7 @@ enum class OriginalDrivingView {Bumper,Chase};
 struct OriginalChaseFrame {
     Vec3 eye{},target{},up{0,1,0};
     float verticalFieldOfView=0;
+    float chaseFraction=0;
     // Original camera-to-world matrix, before renderer view inversion.
     original::OriginalMatrix cameraWorld;
 };

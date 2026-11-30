@@ -887,21 +887,38 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             check(SameTriangleStream(vertices,indices,offset), "Scenery depth group changed source triangle ordering.");
         }
     }
-    internal unsafe float DiagnosticNearestPlayerBodyDepth()
+    // Check the submitted car triangles at the actual render eye. An exterior
+    // camera can legitimately have the rear half of the car behind its lens.
+    internal unsafe bool DiagnosticPlayerBody(out bool eyeInside, out bool onScreen)
     {
-        var frame = CurrentFrame;
-        var camera = frame.mainCamera;
-        var direction = (camera.target - camera.eye).normalized;
-        var ranges = (SceneRange*)frame.ranges.ToPointer();
-        var vertices = (SceneVertex*)frame.vertices.ToPointer();
-        float nearest = float.PositiveInfinity;
-        for (int i = 0; i < frame.rangeCount; ++i) {
-            var range = ranges[i];
-            if (range.lightScope != 2 || (range.viewMask & 1) == 0 || (range.flags & 4) != 0) continue;
-            for (uint j = range.first; j < range.first + range.count; ++j)
-                nearest = Mathf.Min(nearest, Vector3.Dot(vertices[j].position - camera.eye, direction));
+        var frame=CurrentFrame;
+        var camera=frame.mainCamera;
+        var forward=(camera.target-camera.eye).normalized;
+        var right=Vector3.Cross(camera.up,forward).normalized;
+        var up=Vector3.Cross(forward,right);
+        float aperture=Mathf.Tan(camera.verticalFov*.5f);
+        bool submitted=false;eyeInside=false;onScreen=false;
+        var ranges=(SceneRange*)frame.ranges.ToPointer();
+        var vertices=(SceneVertex*)frame.vertices.ToPointer();
+        for(int i=0;i<frame.rangeCount;++i){
+            var range=ranges[i];
+            if(range.lightScope!=2||(range.viewMask&1)==0||(range.flags&4)!=0)continue;
+            submitted=true;
+            for(uint j=range.first;j+2<range.first+range.count;j+=3){
+                var a=vertices[j].position-camera.eye;
+                var b=vertices[j+1].position-camera.eye;
+                var c=vertices[j+2].position-camera.eye;
+                float depth=Vector3.Dot(a,forward);
+                onScreen|=depth>=camera.nearClip&&Mathf.Abs(Vector3.Dot(a,up))<depth*aperture&&Mathf.Abs(Vector3.Dot(a,right))<depth*aperture*camera.aspect;
+                // Intersect a vertical ray through the lens with this triangle.
+                var ab=b-a;var ac=c-a;
+                float det=ab.x*ac.z-ab.z*ac.x;
+                if(Mathf.Abs(det)<.000001f)continue;
+                float u=(a.z*ac.x-a.x*ac.z)/det,v=(a.x*ab.z-a.z*ab.x)/det;
+                if(u>=0&&v>=0&&u+v<=1&&a.y+u*ab.y+v*ac.y>.002f)eyeInside=true;
+            }
         }
-        return nearest;
+        return submitted;
     }
     internal unsafe void VerifySceneBuffers(Action<bool, string> check)
     {

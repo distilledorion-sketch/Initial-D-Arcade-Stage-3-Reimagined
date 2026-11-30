@@ -34,6 +34,7 @@
 #include "original_offline_finish_presentation.h"
 #include "chase_camera.h"
 #include "original_chase_camera.h"
+#include "race_camera_clearance.h"
 #include "car_shadow.h"
 #include "driving_effects.h"
 #include "roadside_dust_presentation.h"
@@ -254,6 +255,7 @@ struct App {
     original::OriginalBattleProfile battleProfile=original::makeOriginalFreshBattleProfile();
     NativeModel rivalModel;NativeTextureBank rivalTextures;CarPresentation rivalPresentation;
     OriginalNumberPlate rivalPlate;int loadedRivalCar=-1,loadedRivalEnemy=-1;bool rivalVisible=false;
+    RaceCameraBodyBounds rivalCameraBounds;
     VehicleState rivalVehicle{},previousRival{};CarWheelPose rivalWheels{},previousRivalWheels{};
     float rivalPitch=0,rivalRoll=0,previousRivalPitch=0,previousRivalRoll=0;
     OriginalCarBodyPosition playerBody,rivalBody,replayCameraBody;
@@ -649,7 +651,7 @@ struct App {
     Vec3 camera{};bool cameraReady=false;
     ChaseCamera chaseCamera;
     float chaseBlend=0,previousChaseBlend=0; // Fallback camera for the host driving model.
-    float playerBodyRadius=0;
+    RaceCameraBodyBounds playerCameraBounds;
     OriginalChaseCamera originalCamera;
     OriginalChaseFrame previousCameraFrame;
     OriginalChaseCamera bumperCamera;
@@ -802,15 +804,13 @@ struct App {
         numberPlate=OriginalNumberPlate::load(root,unsigned(frontend.car),original::originalCarPresentationColor(unsigned(frontend.car),color));
         numberPlate.setPlayerProfile(appearanceProfile);
         // Cache the selected body kit and plate envelope once per appearance.
-        // A sphere around the body origin covers yaw, banking and pitch.
         Mesh body;
         body.originalCar(originalModel,carPresentation.pose({},false,false),{},0);
         body.originalCar(numberPlate.model,carPresentation.profilePlateAssembly(),{},0);
-        float radiusSquared=0;
+        playerCameraBounds={};
         for(const auto& range:body.ranges)if(!range.billboard)
             for(unsigned i=range.first;i<range.first+range.count;++i)
-                radiusSquared=std::max(radiusSquared,dot(body.vertices[i].position,body.vertices[i].position));
-        playerBodyRadius=std::sqrt(radiusSquared);
+                playerCameraBounds.include(body.vertices[i].position);
         if(differentCar){originalTextures=NativeTextureBank::load(root/"data/original_assets/cars"/folder/"textures/textures.idastex");texturesPending=true;menuTexturesLoaded=false;}
         loadedCar=frontend.car;loadedColor=int(color);loadedAppearanceWord=appearance.word;loadedProfileCondition=appearanceProfile.u(32);loadedDriverName=name;
     }
@@ -1340,6 +1340,14 @@ struct App {
             clock.reset();status("Waiting for the other driver");
         }catch(...){leaveMultiplayer();throw;}
     }
+    void cacheRivalCameraBounds(const NativeAssembly& plate){
+        Mesh body;
+        body.originalCar(rivalModel,rivalPresentation.pose({},false,false),{},0);
+        body.originalCar(rivalPlate.model,plate,{},0);
+        rivalCameraBounds={};
+        for(const auto& range:body.ranges)if(!range.billboard)
+            for(unsigned i=range.first;i<range.first+range.count;++i)rivalCameraBounds.include(body.vertices[i].position);
+    }
     void initializeMultiplayerRemote(unsigned condition){
         const unsigned car=multiplayer.config.remoteCar;
         auto profile=multiplayer.remoteProfile;profile.setu(16,car);profile.setu(32,wet?1u:0u);
@@ -1348,6 +1356,7 @@ struct App {
         rivalTextures=NativeTextureBank::load(root/"data/original_assets/cars"/folder/"textures/textures.idastex");
         rivalPresentation=CarPresentation::loadPlayerProfile(root,profile);rivalPresentation.applyMaterials(rivalModel);
         rivalPlate=OriginalNumberPlate::load(root,car);rivalPlate.setPlayerProfile(profile);
+        cacheRivalCameraBounds(rivalPresentation.profilePlateAssembly());
         loadedRivalCar=int(car);loadedRivalEnemy=-2;texturesPending=true;
         const auto spawn=importedCourse?importedCourse->onlineSpawn(reverse,1u-multiplayer.config.localSlot):original::originalStartPose(condition,1u-multiplayer.config.localSlot);
         auto& s=multiplayer.remote;s={sizeof(s),1};s.flags=Idas3MpActive|Idas3MpWaiting|(night?Idas3MpHeadlights:0);s.car=car;
@@ -1543,6 +1552,7 @@ struct App {
         rivalPresentation=CarPresentation::loadRival(root,carId,enemy,rivalModel.chunks.size());
         rivalPresentation.applyMaterials(rivalModel);
         rivalPlate=OriginalNumberPlate::loadRival(root,carId,enemy);
+        cacheRivalCameraBounds(rivalPlate.assembly());
         loadedRivalCar=int(carId);loadedRivalEnemy=int(enemy);texturesPending=true;
     }
     void projectRivalPose(bool advance){
@@ -4660,6 +4670,7 @@ struct App {
         if(importedCourse&&!replayPlaybackActive&&importedRoadPresentation.ready())
             drawCar.position=menu||paused||race.phase==RacePhase::Finished?importedRoadPresentation.position():lerp(previousImportedActor,importedRoadPresentation.position(),alpha);
         Vec3 target;
+        float chaseFraction=0;
         if(menu){
             const Vec3 desired=drawCar.position-forward(drawCar.yaw)*6.3f+right(drawCar.yaw)*7.2f+Vec3{0,3.1f,0};
             target=drawCar.position+Vec3{0,.72f,0};renderer.verticalFieldOfView=.95f;
@@ -4683,6 +4694,7 @@ struct App {
             const bool chase=drivingView==OriginalDrivingView::Chase;
             const auto& prior=chase?previousCameraFrame:previousBumperFrame;
             const auto& current=chase?originalCamera.frame():bumperCamera.frame();
+            chaseFraction=prior.chaseFraction+(current.chaseFraction-prior.chaseFraction)*a;
             camera=lerp(prior.eye,current.eye,a);
             target=lerp(prior.target,current.target,a);
             renderer.cameraUp=normalized(lerp(prior.up,current.up,a));
@@ -4695,6 +4707,7 @@ struct App {
             const Vec3 heading=forward(drawCar.yaw),bumperEye=drawCar.position+Vec3{0,.98f,0}+heading;
             const auto chase=chaseCamera.update(drawCar.position,drawCar.yaw,paused?0:dt);
             const float blend=previousChaseBlend+(chaseBlend-previousChaseBlend)*alpha;
+            chaseFraction=blend;
             camera=lerp(bumperEye,chase.eye,blend);target=lerp(bumperEye+heading,chase.target,blend);
             renderer.verticalFieldOfView=OriginalChaseCamera::sourceBumperFieldOfView+
                 (ChaseCamera::verticalFieldOfView-OriginalChaseCamera::sourceBumperFieldOfView)*blend;
@@ -4714,9 +4727,44 @@ struct App {
         // Local main-view lens adjustment, after the authored/dynamic camera
         // chooses its FOV. Keep 100% bit-identical and leave the independently
         // authored rear-view, showcase and menu projections untouched.
-        if(!menu&&!vsActive&&cameraFovPercent!=100)
-            renderer.verticalFieldOfView=std::clamp(2.f*std::atan(std::tan(renderer.verticalFieldOfView*.5f)*
+        if(!menu&&!vsActive&&cameraFovPercent!=100){
+            const float authoredAperture=std::tan(renderer.verticalFieldOfView*.5f);
+            renderer.verticalFieldOfView=std::clamp(2.f*std::atan(authoredAperture*
                 (float(cameraFovPercent)/100.f)),pi/6.f,2.f*pi/3.f);
+            // Widen the view without growing its near rectangle into the road.
+            renderer.nearClip*=std::min(1.f,authoredAperture/std::tan(renderer.verticalFieldOfView*.5f));
+        }
+        const float poseAlpha=menu||paused||race.phase==RacePhase::Finished?1.f:alpha;
+        const auto bodyAngles=interpolateCarBodyAngles({previousPitch,previousRoll},{bodyPitch,bodyRoll},poseAlpha);
+        const float drawPitch=bodyAngles.pitch,drawRoll=bodyAngles.roll;
+        const Vec3 bodyPosition=originalHandling?lerp(previousPlayerBodyWorld,playerBodyWorld,poseAlpha):drawCar.position+Vec3{0,originalCarRideHeight(unsigned(frontend.car)),0};
+        const float aspect=renderer.projectionAspect>0?renderer.projectionAspect:float(renderer.width)/std::max(1,renderer.height);
+        bool drawPlayerBody=menu||vsActive||(replayPlaybackActive&&replayCameraMode!=1);
+        if(!menu&&!vsActive&&!replayPlaybackActive&&chaseFraction>.0001f){
+            drawPlayerBody=true;
+            if(chaseFraction<.9999f){
+                Vec3 safeEye=camera,safeTarget=target;
+                float safeNear=renderer.nearClip;
+                playerCameraBounds.protect(safeEye,safeTarget,safeNear,renderer.verticalFieldOfView,aspect,
+                    bodyPosition,drawCar.yaw,drawPitch,drawRoll);
+                // Ease from the cabinet bumper eye to the exterior of the roof.
+                // During the short lift the eye can still be inside the shell.
+                const float t=std::min(chaseFraction/.14f,1.f);
+                const float mix=t*t*(3.f-2.f*t);
+                drawPlayerBody=t>=1.f||length(safeEye-camera)<.001f;
+                camera=lerp(camera,safeEye,mix);
+                target=lerp(target,safeTarget,mix);
+                renderer.nearClip+=(safeNear-renderer.nearClip)*mix;
+            }
+        }
+        const auto rivalBodyAtFrame=lerp(previousRivalBodyWorld,rivalBodyWorld,poseAlpha);
+        const auto rivalYawAtFrame=lerpAngle(previousRival.yaw,rivalVehicle.yaw,poseAlpha);
+        const auto rivalAnglesAtFrame=interpolateCarBodyAngles({previousRivalPitch,previousRivalRoll},{rivalPitch,rivalRoll},poseAlpha);
+        const bool protectDrivingCamera=rivalVisible&&!menu&&!vsActive&&(!replayPlaybackActive||replayCameraMode<=1);
+        if(protectDrivingCamera){
+            rivalCameraBounds.protect(camera,target,renderer.nearClip,renderer.verticalFieldOfView,aspect,
+                rivalBodyAtFrame,rivalYawAtFrame,rivalAnglesAtFrame.pitch,rivalAnglesAtFrame.roll);
+        }
         auto& mesh=raceMesh;mesh.vertices.clear();mesh.ranges.clear();mesh.vertices.reserve(140000);
         static const bool copyCourseBaseline=std::getenv("IDAS3_COPY_COURSE_BASELINE")!=nullptr;
         mesh.borrowCachedGeometry=renderer.sceneCapture()!=nullptr&&!copyCourseBaseline;
@@ -4729,7 +4777,6 @@ struct App {
         scenery(mesh,menu?trackStart:replayPlaybackActive&&replayCameraMode==4?course.project(camera).sample.distance:progress);
         if(courseCrows)mesh.originalCar(courseCrows->model,courseCrows->assembly(),{0,0,0},0,crowTextureBase);
         if(hasOriginalScenery)for(auto i=courseRangeBegin;i<mesh.ranges.size();++i)mesh.ranges[i].courseLighting=true;
-        const float poseAlpha=menu||paused||race.phase==RacePhase::Finished?1.f:alpha;
         std::array<DrivingEffects::Car,2> effectCars{};
         if(originalHandling&&!menu&&presentedSession().ready()){
             const auto bind=[&](unsigned slot,const VehicleState& state,Vec3 position,float yaw,const CarPresentation& presentation){
@@ -4772,13 +4819,6 @@ struct App {
         // its actual texture; explicit showroom layers remain independent.
         carPresentation.raceReflections(false);
         const auto& carAssembly=carPresentation.pose(drawWheels,replayPlaybackActive?replayLights:originalHandling&&!menu?playerProjectedHeadlight.enabled():night,!menu&&vehicle.brake>.05f);
-        const auto bodyAngles=interpolateCarBodyAngles({previousPitch,previousRoll},{bodyPitch,bodyRoll},poseAlpha);
-        const float drawPitch=bodyAngles.pitch,drawRoll=bodyAngles.roll;
-        const Vec3 bodyPosition=originalHandling?lerp(previousPlayerBodyWorld,playerBodyWorld,poseAlpha):drawCar.position+Vec3{0,originalCarRideHeight(unsigned(frontend.car)),0};
-        // Test the rendered eye and body at the same instant. A fixed blend
-        // threshold lets the near plane cut into the cabin on longer cars.
-        const bool drawPlayerBody=menu||vsActive||(replayPlaybackActive?replayCameraMode!=1:
-            dot(bodyPosition-camera,normalized(target-camera))>=renderer.nearClip+playerBodyRadius);
         if(drawPlayerBody){
         const auto playerRangeBegin=mesh.ranges.size();
         mesh.originalCar(originalModel,carAssembly,bodyPosition,drawCar.yaw,
@@ -4798,12 +4838,10 @@ struct App {
         }
         if(rivalVisible){
             const auto position=lerp(previousRival.position,rivalVehicle.position,poseAlpha);
-            const auto yaw=lerpAngle(previousRival.yaw,rivalVehicle.yaw,poseAlpha);
-            const auto angles=interpolateCarBodyAngles({previousRivalPitch,previousRivalRoll},{rivalPitch,rivalRoll},poseAlpha);
-            const auto pitch=angles.pitch,roll=angles.roll;
+            const auto yaw=rivalYawAtFrame,pitch=rivalAnglesAtFrame.pitch,roll=rivalAnglesAtFrame.roll;
             const auto wheels=interpolateCarWheels(previousRivalWheels,rivalWheels,poseAlpha);
             const auto base=carTextureBase+std::uint32_t(originalTextures.size()+numberPlate.textures.size());
-            const auto body=lerp(previousRivalBodyWorld,rivalBodyWorld,poseAlpha);
+            const auto body=rivalBodyAtFrame;
             // 034ADC..034B24 copies the original published actor+92 bit0
             // into ACar+80. The rival solver already produces this signal.
             const bool braking=replayPlaybackActive?rivalVehicle.brake>.05f:(renderedRivalActor()[92/4]&1)!=0;
@@ -4997,6 +5035,9 @@ struct App {
             rearView->eye=lerp(previousRearCameraFrame.eye,rearCameraFrame.eye,poseAlpha);
             rearView->target=lerp(previousRearCameraFrame.target,rearCameraFrame.target,poseAlpha);
             rearView->up=normalized(lerp(previousRearCameraFrame.up,rearCameraFrame.up,poseAlpha));
+            if(protectDrivingCamera)
+                rivalCameraBounds.protect(rearView->eye,rearView->target,rearView->nearClip,rearView->verticalFieldOfView,5.f,
+                    rivalBodyAtFrame,rivalYawAtFrame,rivalAnglesAtFrame.pitch,rivalAnglesAtFrame.roll);
         }
         if(!menu&&!validationHideDrivingEffects){
             if(sourceCarSmokeDisplayed()||(replayPlaybackActive&&courseIndex==7&&!night&&!wet&&!importedCourse)){

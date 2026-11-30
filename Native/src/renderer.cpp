@@ -913,7 +913,7 @@ bool Renderer::draw(const Mesh& mesh,Vec3 eye,Vec3 look,bool night,bool wet,cons
             const auto f=normalized(t-e),r=normalized(cross(u,f)),up=normalized(cross(f,r));
             const auto rearMatrix=XMMatrixLookAtLH(XMVectorSet(e.x,e.y,e.z,1),XMVectorSet(t.x,t.y,t.z,1),XMVectorSet(u.x,u.y,u.z,0));
             prepareSourceLighting(rearMatrix);
-            XMStoreFloat4x4(&frame.matrix,rearMatrix*XMMatrixPerspectiveFovLH(rearView->verticalFieldOfView,5.f,.2f,5000.f));
+            XMStoreFloat4x4(&frame.matrix,rearMatrix*XMMatrixPerspectiveFovLH(rearView->verticalFieldOfView,5.f,rearView->nearClip,5000.f));
             frame.eye={e.x,e.y,e.z,1};frame.cameraRight={r.x,r.y,r.z,0};frame.cameraUp={up.x,up.y,up.z,0};
             context->UpdateSubresource(constants.Get(),0,nullptr,&frame,0,0);
             // Reuse the same uploaded geometry. No readback or second mesh build.
