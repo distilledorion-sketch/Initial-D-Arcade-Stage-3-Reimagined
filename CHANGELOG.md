@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.95-community-replays.65 - November 29, 2026
+
+Adjusted the Mode Select music to bring the stereo backing parts down and make the bass and percussion easier to hear. Players on .58 and .64 get a smaller download through the in-game updater.
+
 ## 0.3.95-community-replays.64 - November 29, 2026
 
 This Windows update includes the recent fixes for solo matchmaking, Japanese race and Saved Data screens, and the updater. Players on .63 can select **Update** in the game. For a fresh installation, use **Initial-D-Setup-0.3.95.64.zip**.

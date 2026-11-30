@@ -32,6 +32,7 @@ struct Reference : OriginalMusicPlayback {
     }
     std::array<short,2> render(bool enabled=true,bool menu=true,std::array<float,2> stream={}){
         OriginalIcsMixFrame pcm{};if(menu)pcm=renderFrame();
+        if(statistics().cue==int(OriginalSelectionMusicCue::Select))pcm.effects.fill(0);
         const auto wet=dsp.render(pcm.effects).wet;
         if(wet[0]||wet[1]){++wetFrames;if(!playing())++tailFrames;}
         std::array<short,2> out{};
@@ -69,7 +70,8 @@ void play(EngineAudio& audio,Reference& reference,OriginalSelectionMusicState& m
         if(starts){
             require(audio.dspRuntime()->diagnostics().loadCount==dspBefore.loadCount,"Manager Start prematurely selected DSP before source score command");
             compare(audio,reference,1);const auto selected=audio.dspRuntime()->diagnostics();
-            require(selected.activeBank==unsigned(cue)+1&&selected.activePreset==0&&selected.loadCount==dspBefore.loadCount+1,"Authored A019 sample0 did not select the actual TYPE/SELECT preset");
+            const bool cached=dspBefore.activeProgram&&dspBefore.activeBank==unsigned(cue)+1&&dspBefore.activePreset==0;
+            require(selected.activeBank==unsigned(cue)+1&&selected.activePreset==0&&selected.loadCount==dspBefore.loadCount+(cached?0:1),"Authored A019 sample0 did not select the actual TYPE/SELECT preset");
             compare(audio,reference,734);
         }else compare(audio,reference,735);
     }
@@ -212,8 +214,13 @@ int main(int argc,char**argv){try{
     feed(audio,reference,exitOriginalSelectionMusic(manager));require(audio.selectionStatistics().fades==1,"Source exit control lost");
     compare(audio,reference,45000);require(!audio.selectionPlaying()&&audio.selectionStatistics().fadeLevel==0,"Original exit fade failed to stop score");
     compare(audio,reference,4096);feed(audio,reference,stopOriginalSelectionMusic(manager));compare(audio,reference,128);
+    const double beforeSelect=audio.dspInputEnergy;
     play(audio,reference,manager,OriginalSelectionMusicCue::Select);
+    compare(audio,reference,7*44100); // Includes the left/right parts that enter at 6.33 seconds.
+    require(audio.dspInputEnergy==beforeSelect,"Mode Select music added an effects send");
     require(nonzero>1000,"Both-bank comparison never reached audible source notes");
+    play(audio,reference,manager,OriginalSelectionMusicCue::Type);
+    compare(audio,reference,7*44100);
     // Attract owns its stream and stops selection before delivering sourceplay.
     const auto opening=loadOriginalSpsd(root/"data/original_audio/streams/01_gamble_rumble.bin");
     const auto tailBefore=tailFrames;const auto liveDsp=audio.dspRuntime()->diagnostics();

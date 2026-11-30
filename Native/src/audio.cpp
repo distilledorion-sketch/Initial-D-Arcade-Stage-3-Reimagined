@@ -546,7 +546,16 @@ std::array<short,2> EngineAudio::renderStereo(float rpm,float throttle,float spe
             const auto frame=std::size_t(musicFrame);const bool play=!musicPaused&&!raceMusicHeld&&(!legendStreamOwner||legendStreamStats.playing)&&frame<music.frames();
             const auto loopEnd=music.looping&&music.loopEnd?music.loopEnd:music.frames();
             std::array<std::int32_t,2> selectionPcm{};
-            if(!musicPaused&&musicScene==0&&nativeMusic){const auto pcm=nativeMusic->renderFrame();selectionPcm=pcm.dry;for(unsigned bus=0;bus<16;++bus)dspInput[bus]+=scaleSend(pcm.effects[bus],gains.music);}
+            if(!musicPaused&&musicScene==0&&nativeMusic){
+                const auto pcm=nativeMusic->renderFrame();
+                selectionPcm=pcm.dry;
+                // SELECT uses the dry instrument balance heard at Mode Select in Flycast.
+                // Menu sound effects still feed the shared processor independently below.
+                if(nativeMusic->statistics().cue!=int(original::OriginalSelectionMusicCue::Select)){
+                    for(unsigned bus=0;bus<dspInput.size();++bus)
+                        dspInput[bus]+=scaleSend(pcm.effects[bus],gains.music);
+                }
+            }
             std::array<std::int32_t,2> effectPcm{};
             if(!musicPaused&&nativeOneShots){const auto pcm=nativeOneShots->renderFrame();effectPcm=pcm.dry;for(unsigned bus=0;bus<16;++bus)dspInput[bus]+=scaleSend(pcm.effects[bus],gains.effects);}
             std::array<std::int32_t,2> wet{};

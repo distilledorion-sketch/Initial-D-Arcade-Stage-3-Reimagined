@@ -40,6 +40,7 @@ struct Reference {
     }
     std::array<short,2> render(bool enabled=true){
         const auto song=music.renderFrame(),effect=cues.renderFrame();auto sends=song.effects;
+        if(music.statistics().cue==int(OriginalSelectionMusicCue::Select))sends.fill(0);
         for(unsigned i=0;i<16;++i)sends[i]+=effect.effects[i];
         const auto wet=dsp.render(sends).wet;if(wet[0]||wet[1])++wetFrames;
         std::array<short,2> result{};
