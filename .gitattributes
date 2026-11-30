@@ -1,0 +1,4 @@
+metadata.bin -text
+SHA256SUMS.txt -text
+*.py text eol=lf
+*.yml text eol=lf

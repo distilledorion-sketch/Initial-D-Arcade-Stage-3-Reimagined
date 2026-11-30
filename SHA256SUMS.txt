@@ -1,0 +1,14 @@
+9c0fc8dbab0bf4f40a30c0d63d7431e51947680fd0fd35542340a9f3953f477a  Initial-D-Arcade-Stage-3-Reimagined-0.3.95.66-Windows-x64.zip
+0a3893362ab09346c8e97d087c5f2b4520568f540b6543d54b00fd4fc8eb9a4e  Initial-D-Setup-0.3.95.66.zip
+6c464996d49162ceed4977af0a6e7dce496e695b9d4ab2dfe32a590e25b7f908  Initial-D-Track-ENNA.zip
+e76dd7dd99ec8c243df5be329202f315d7ad19b986962c5fd9dd6fa1aad38a17  Initial-D-Track-GUNSAI.zip
+8da4fe24670fc4650a3a5011abbd7d5025d2cdac41abd980a513f7990eba7f99  Initial-D-Track-HAKONE.zip
+d29c604621ef498df54046588af0e19ee7b2d08951a55fc3b09983fb4cdac33d  Initial-D-Track-MOMIJI.zip
+b86b5777a4b0f3536a92d5ccc188888901b4593fa7a293535868f7772e7c1f62  Initial-D-Track-MYOGI_SPECIAL.zip
+0b3892a79f3542c2acd2cb55882d5bca926f3c72b3c003abb9b5214e93637ddc  Initial-D-Track-ODAWARA.zip
+25e9541c180434dc06f508610c080bf57d570d87c5e80c23bd50f09e9becc6b3  Initial-D-Track-SADAMINE.zip
+721703fca29d5b06b8e7eeec99600456bd98d4cfef04615593e570f742b4c2b0  Initial-D-Track-TSUBAKI.zip
+3516ebbaef161088c8842c9eae06ad175c861d34ebb232550acb8b60df251695  Initial-D-Track-USUI_SPECIAL.zip
+6dbff45fe3d309d5852a8dc4c3a9ef3ea005c20e82ec05c506497199a452228b  Initial-D-Update-from-0.3.95-community-replays.58-to-0.3.95-community-replays.66-Patch.zip
+3c52d6357f3c47adaec3d97559e559de2c1e9971ee6a02e0d17e0e3c4792b520  Initial-D-Update-from-0.3.95-community-replays.64-to-0.3.95-community-replays.66-Patch.zip
+46aca350c4dcb7ae801fa314acca935de64c47ac85fad0aea149a169e4a2508c  Initial-D-Update-from-0.3.95-community-replays.65-to-0.3.95-community-replays.66-Patch.zip
