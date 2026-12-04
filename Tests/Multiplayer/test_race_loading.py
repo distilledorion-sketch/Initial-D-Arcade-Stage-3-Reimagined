@@ -34,6 +34,8 @@ def main():
     types = proof / 'ProductionMultiplayerTypes.cs'
     types.write_text(native.read_text(encoding='utf-8').split('    internal static class Idas3MultiplayerNative')[0] + '}\n', encoding='utf-8')
     sources += [types] + [Path(__file__).with_name(n) for n in ('LobbyChatSessionFakes.cs', 'OnlineSessionFakes.cs', 'RaceLoadingDriver.cs')]
+    if "CanSetMidnightMode" in sources[0].read_text(encoding="utf-8"):
+        sources.append(Path(__file__).with_name('RaceLoadingDriver.Midnight.cs'))
     compiler = find_compiler(args.compiler)
     exe = proof / 'RaceLoadingDriver.exe'
     compiled = subprocess.run([str(compiler), '/nologo', '/warnaserror+', '/target:exe',

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.95-community-replays.67 - December 3, 2026
+
+- Added **Midnight Mode** to Online Battle. The host can switch it on for both drivers in the lobby. Unlit sections are darker, and a rival with their headlights off is harder to see. Changing the setting clears both drivers' Ready status.
+- Midnight Mode starts off in a new room. Rematches keep the room setting, and daytime races use their usual lighting.
+- Headlights on imported night courses now reveal pavement texture and lane markings within the beam. Attract mode keeps its arcade lighting.
+
 ## 0.3.95-community-replays.66 - November 29, 2026
 
 - Fixed the player car disappearing when switching between bumper and chase views. The camera now moves over the outside of the car, including when you reverse the switch midway.

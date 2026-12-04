@@ -17,11 +17,16 @@ Shader "IDAS3/Projected Headlight"
    #include "Idas3SceneCommon.cginc"
    float _ImportedHeadlightFill;
    float4 importedFillPS(P v):SV_TARGET {
-    // Native frame flag is set only for imported night races/replays.
-    // The original projector still owns on/off, texture, road contact,
-    // depth and player/opponent view masks through mainPS.
-    clip(lampDirection.w-.5);clip(_ImportedHeadlightFill-.001);
-    return float4(mainPS(v).rgb*saturate(_ImportedHeadlightFill),0);
+    // The arcade projector multiplies the receiving asphalt. As the ambient
+    // light falls its contribution falls too. Restore the lost light inside
+    // the same beam texture, depth test and per-driver visibility mask.
+    float imported=saturate(lampDirection.w);
+    float night=idasRaceNightLighting(atmosphere.w);
+    // With complete receiver data the road shader has already applied this fill.
+    if((night>0||cameraRight.w==-2)&&(idasBeamVisible(_IdasFrameWords[47])||idasBeamVisible(_IdasFrameWords[55])))discard;
+    float fill=_ImportedHeadlightFill*(imported+night*lerp(.52,.18,imported));
+    clip(fill-.001);
+    return float4(mainPS(v).rgb*saturate(fill),0);
    }
   ENDHLSL
   Pass {

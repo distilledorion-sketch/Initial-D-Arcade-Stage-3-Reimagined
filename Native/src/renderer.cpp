@@ -41,7 +41,7 @@ void appendCachedSlice(Mesh& destination,const Mesh& source,std::size_t first,st
         const auto begin=std::max(first,std::size_t(r.first)),end=std::min(last,std::size_t(r.first)+r.count);
         // Cached object meshes have ordinary ownership while being assembled;
         // the complete group receives its course tag after coalescing.
-        destination.beginRange(r.texture,r.tsp,r.pcw,r.isp,r.gmp,r.original,r.emissive,r.gloss,r.billboard,r.originalLightDirection,r.courseLighting,r.viewMask,r.carLighting,false,r.sourceFaceCulling);
+        destination.beginRange(r.texture,r.tsp,r.pcw,r.isp,r.gmp,r.original,r.emissive,r.gloss,r.billboard,r.originalLightDirection,r.courseLighting,r.viewMask,r.carLighting,false,r.sourceFaceCulling,r.courseBackground);
         if(destination.ranges.back().count==0&&begin==r.first&&end==std::size_t(r.first)+r.count)
             destination.ranges.back().geometryId=r.geometryId;
         destination.ranges.back().count+=std::uint32_t(end-begin);
@@ -93,7 +93,7 @@ void Mesh::append(const Mesh& mesh){
     // Preserve both source order and the normal beginRange coalescing at the
     // boundary (background/course and course/car can share a material).
     for(const auto& range:mesh.ranges){
-        beginRange(range.texture,range.tsp,range.pcw,range.isp,range.gmp,range.original,range.emissive,range.gloss,range.billboard,range.originalLightDirection,range.courseLighting,range.viewMask,range.carLighting,range.courseGeometry,range.sourceFaceCulling);
+        beginRange(range.texture,range.tsp,range.pcw,range.isp,range.gmp,range.original,range.emissive,range.gloss,range.billboard,range.originalLightDirection,range.courseLighting,range.viewMask,range.carLighting,range.courseGeometry,range.sourceFaceCulling,range.courseBackground);
         if(ranges.back().count==0)ranges.back().geometryId=range.geometryId;
         ranges.back().count+=range.count;
         if(borrowCachedGeometry&&ranges.back().count==range.count&&range.geometryId)
@@ -143,7 +143,7 @@ void CourseMeshCache::appendWithInsertions(Mesh& destination,const NativeModel& 
             [](const MeshRange& range,std::size_t vertex){return std::size_t(range.first)+range.count<=vertex;});
         for(;it!=mesh_.ranges.end()&&it->first<last;++it){const auto& r=*it;
             const auto begin=std::max(first,std::size_t(r.first)),end=std::min(last,std::size_t(r.first)+r.count);
-            destination.beginRange(r.texture,r.tsp,r.pcw,r.isp,r.gmp,r.original,r.emissive,r.gloss,r.billboard,r.originalLightDirection,r.courseLighting,r.viewMask,r.carLighting,r.courseGeometry,r.sourceFaceCulling);
+            destination.beginRange(r.texture,r.tsp,r.pcw,r.isp,r.gmp,r.original,r.emissive,r.gloss,r.billboard,r.originalLightDirection,r.courseLighting,r.viewMask,r.carLighting,r.courseGeometry,r.sourceFaceCulling,r.courseBackground);
             if(destination.ranges.back().count==0&&begin==r.first&&end==std::size_t(r.first)+r.count)
                 destination.ranges.back().geometryId=r.geometryId;
             destination.ranges.back().count+=std::uint32_t(end-begin);
@@ -164,9 +164,9 @@ void CourseMeshCache::appendWithInsertions(Mesh& destination,const NativeModel& 
     }
     appendSlice(instanceVertices_[cursor],instanceVertices_.back());
 }
-void Mesh::beginRange(std::uint32_t texture,std::uint32_t tsp,std::uint32_t pcw,std::uint32_t isp,std::uint32_t gmp,bool original,bool emissive,std::uint32_t gloss,bool billboard,std::optional<std::array<float,3>> originalLightDirection,bool courseLighting,std::uint32_t viewMask,std::uint32_t carLighting,bool courseGeometry,bool sourceFaceCulling){
-    if(ranges.empty()||ranges.back().texture!=texture||ranges.back().tsp!=tsp||ranges.back().pcw!=pcw||ranges.back().isp!=isp||ranges.back().gmp!=gmp||ranges.back().original!=original||ranges.back().emissive!=emissive||ranges.back().gloss!=gloss||ranges.back().billboard!=billboard||ranges.back().originalLightDirection!=originalLightDirection||ranges.back().courseLighting!=courseLighting||ranges.back().viewMask!=viewMask||ranges.back().carLighting!=carLighting||ranges.back().courseGeometry!=courseGeometry||ranges.back().sourceFaceCulling!=sourceFaceCulling){
-        ranges.push_back({std::uint32_t(vertices.size()),0,texture,tsp,pcw,isp,gmp,original,emissive,gloss,billboard,originalLightDirection,courseLighting,viewMask,carLighting,courseGeometry,sourceFaceCulling});
+void Mesh::beginRange(std::uint32_t texture,std::uint32_t tsp,std::uint32_t pcw,std::uint32_t isp,std::uint32_t gmp,bool original,bool emissive,std::uint32_t gloss,bool billboard,std::optional<std::array<float,3>> originalLightDirection,bool courseLighting,std::uint32_t viewMask,std::uint32_t carLighting,bool courseGeometry,bool sourceFaceCulling,bool courseBackground){
+    if(ranges.empty()||ranges.back().texture!=texture||ranges.back().tsp!=tsp||ranges.back().pcw!=pcw||ranges.back().isp!=isp||ranges.back().gmp!=gmp||ranges.back().original!=original||ranges.back().emissive!=emissive||ranges.back().gloss!=gloss||ranges.back().billboard!=billboard||ranges.back().originalLightDirection!=originalLightDirection||ranges.back().courseLighting!=courseLighting||ranges.back().viewMask!=viewMask||ranges.back().carLighting!=carLighting||ranges.back().courseGeometry!=courseGeometry||ranges.back().sourceFaceCulling!=sourceFaceCulling||ranges.back().courseBackground!=courseBackground){
+        ranges.push_back({std::uint32_t(vertices.size()),0,texture,tsp,pcw,isp,gmp,original,emissive,gloss,billboard,originalLightDirection,courseLighting,viewMask,carLighting,courseGeometry,sourceFaceCulling,courseBackground});
     }
     // A matching material can extend a borrowed range. Materialize only that
     // boundary so the original coalescing and submission order are unchanged.
@@ -186,8 +186,11 @@ void Mesh::triangle(Vec3 a,Vec3 b,Vec3 c,Color col) {
 void Mesh::originalCar(const NativeModel& model,const NativeAssembly& assembly,Vec3 pos,float yaw,std::uint32_t textureBase){
     originalCar(model,assembly,pos,yaw,0.0f,0.0f,textureBase);
 }
+void Mesh::originalBackground(const NativeModel& model,const NativeAssembly& assembly,std::uint32_t textureBase){
+    originalCar(model,assembly,{},0,0,0,textureBase,{},false,false,true);
+}
 void Mesh::originalCar(const NativeModel& model,const NativeAssembly& assembly,Vec3 pos,
-        float yaw,float pitch,float roll,std::uint32_t textureBase,std::span<const std::uint32_t> illuminatedChunks,bool sourceFaceCulling,bool reflectedFaceCulling){
+        float yaw,float pitch,float roll,std::uint32_t textureBase,std::span<const std::uint32_t> illuminatedChunks,bool sourceFaceCulling,bool reflectedFaceCulling,bool courseBackground){
     const auto axisRight=right(yaw),axisForward=forward(yaw);
     const bool tilted=pitch!=0.0f||roll!=0.0f;
     const float cp=std::cos(pitch),sp=std::sin(pitch),cr=std::cos(roll),sr=std::sin(roll);
@@ -224,7 +227,7 @@ void Mesh::originalCar(const NativeModel& model,const NativeAssembly& assembly,V
             }
             auto isp=batch.ich[1];
             if(reflected&&((isp>>27)&3)>=2)isp^=1u<<27;
-            beginRange(batch.material[9]==0xffffffff?0xffffffff:batch.material[9]+textureBase,tsp,pcw,isp,batch.material[2],true,emissive||instance.billboard,batch.material[1],instance.billboard,std::nullopt,false,3,0,false,cullInstance);
+            beginRange(batch.material[9]==0xffffffff?0xffffffff:batch.material[9]+textureBase,tsp,pcw,isp,batch.material[2],true,emissive||instance.billboard,batch.material[1],instance.billboard,std::nullopt,false,3,0,false,cullInstance,courseBackground);
             ranges.back().count+=std::uint32_t(batch.indices.size());
             auto unpack=[](std::uint32_t bits){return Color{float((bits>>16)&255)/255,float((bits>>8)&255)/255,float(bits&255)/255,float(bits>>24)/255};};
             // VR/VUR's second packed color belongs to volume1; offset0 comes

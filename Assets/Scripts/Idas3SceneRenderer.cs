@@ -45,6 +45,8 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     public Camera MainCamera => main;
     public Camera MirrorCamera => mirror;
     public Idas3GameOptions.Values HudOptions { get; set; } = new Idas3GameOptions.Values();
+    internal bool AttractPresentation { get; set; }
+    internal bool MidnightMode { get; set; }
     public bool ShowGameHud { get; set; } = true;
     public Rect ViewportRect { get; private set; } = new Rect(0, 0, 1, 1);
     public int ActiveMeshCount { get; private set; }
@@ -122,6 +124,21 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private readonly int[] lightWords = new int[1248], fogWords = new int[136];
     [StructLayout(LayoutKind.Sequential)] private struct UInt4 { public uint x, y, z, w; }
     private readonly Vector4[] frameVectors = new Vector4[46];
+    // The first 46 vectors are the unmodified two-view frame ABI. The tail
+    // describes the actual submitted road projectors and their shared texture.
+    private const int BeamDataStart = 46, BeamStride = 8, BeamSlots = 2, BeamResolution = 32;
+    private const int BeamLutStart = BeamDataStart + BeamStride * BeamSlots;
+    private readonly Vector4[] beamVectors = new Vector4[BeamStride * BeamSlots];
+    private readonly Vector4[] beamLut = new Vector4[BeamResolution * BeamResolution / 4];
+    private readonly Vector3[] beamPoints = new Vector3[9];
+    private readonly float[] beamIntensity = new float[9];
+    private readonly RangeObject[] beamOwners = new RangeObject[BeamSlots];
+    private static readonly int BeamViewMask = Shader.PropertyToID("viewMask");
+    private static readonly int BeamFill = Shader.PropertyToID("_ImportedHeadlightFill");
+    private int beamCount;
+    private bool beamLayoutValid, hadBeamData;
+    private ulong beamTextureGeneration = ulong.MaxValue;
+    private uint beamTextureIndex = uint.MaxValue;
     private readonly UInt4[] lightVectors = new UInt4[312], fogVectors = new UInt4[34];
     private readonly List<RangeObject> objects = new List<RangeObject>();
     private readonly Dictionary<ulong, Texture2D> textureCache = new Dictionary<ulong, Texture2D>();
@@ -386,7 +403,8 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         mirrorAlphaDepth = new CommandBuffer { name = "Original mirror opaque-alpha occlusion" };
         main.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, opaqueAlphaDepth);
         mirror.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, mirrorAlphaDepth);
-        framesBuffer = new ComputeBuffer(46, 16, ComputeBufferType.Structured);
+        framesBuffer = new ComputeBuffer(BeamLutStart + beamLut.Length, 16, ComputeBufferType.Structured);
+        framesBuffer.SetData(beamVectors, 0, BeamDataStart, beamVectors.Length);
         lightsBuffer = new ComputeBuffer(312, 16, ComputeBufferType.Structured);
         fogBuffer = new ComputeBuffer(34, 16, ComputeBufferType.Structured);
         Camera.onPreRender += BeforeCamera;
@@ -421,7 +439,14 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private void BeforeCamera(Camera camera)
     {
         if (camera != main && camera != mirror) return;
-        Shader.SetGlobalFloat("_IdasTrackLighting", HudOptions.trackLighting);
+        // Renderers and their visibility masks can change between renders of
+        // the same source frame (including manual renders and the mirror).
+        for (int slot = 0; beamLayoutValid && slot < beamCount; ++slot)
+            if (RefreshBeamState(slot))
+                framesBuffer.SetData(beamVectors, slot * BeamStride + 1, BeamDataStart + slot * BeamStride + 1, 1);
+        // Midnight is a shared race condition, including for drivers who
+        // normally prefer the Original scenery setting.
+        Shader.SetGlobalFloat("_IdasTrackLighting", MidnightMode && !AttractPresentation ? 1 : HudOptions.trackLighting);
         Shader.SetGlobalInteger("_IdasView", camera == mirror ? 1 : 0);
         Shader.SetGlobalBuffer("_IdasFrameWords", framesBuffer);
         Shader.SetGlobalBuffer("_IdasLightWords", lightsBuffer);
@@ -454,6 +479,16 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         Marshal.Copy(frame.frameConstants, frameWords, 0, frameWords.Length);
         Marshal.Copy(frame.lightConstants, lightWords, 0, lightWords.Length);
         Marshal.Copy(frame.fogConstants, fogWords, 0, fogWords.Length);
+        bool raceNight = !AttractPresentation && frameWords[23] > 0 && frameWords[43] == 0;
+        if (AttractPresentation) {
+            // Both cameras keep the authored lighting throughout the title loop.
+            for (int view = 0; view < frame.viewCount; ++view) frameWords[view * 92 + 35] = -1;
+        } else if (MidnightMode && raceNight) {
+            ApplyNightEnvironment((int)frame.viewCount, frameWords, lightWords, fogWords);
+        } else if (raceNight && frameWords[31] > 0) {
+            // Normal imported night has a textured beam, with the original ambient light.
+            for (int view = 0; view < frame.viewCount; ++view) frameWords[view * 92 + 35] = -2;
+        }
         // Source records stay available in CurrentFrame. Only Unity's display
         // projection expands a fixed authored main aperture to the full output.
         // Use these same adjusted words for shader upload and CPU culling.
@@ -461,7 +496,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         if (diagnosticCameraPose) ApplyDiagnosticCamera(ref outputMainCamera);
         for (int i = 0; i < frameVectors.Length; ++i) frameVectors[i] = new Vector4(frameWords[i * 4], frameWords[i * 4 + 1], frameWords[i * 4 + 2], frameWords[i * 4 + 3]);
         PackWords(lightWords, lightVectors); PackWords(fogWords, fogVectors);
-        framesBuffer.SetData(frameVectors); lightsBuffer.SetData(lightVectors); fogBuffer.SetData(fogVectors);
+        framesBuffer.SetData(frameVectors, 0, 0, frameVectors.Length); lightsBuffer.SetData(lightVectors); fogBuffer.SetData(fogVectors);
         // Scope one is the original course. The shared material must remain
         // valid for every active camera, including a reflected rear view.
         bool sourceLighting = !sourceLightingBaseline && frameWords[43] == 0 && lightWords[156 + 152] != 0 &&
@@ -478,6 +513,11 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             for (int i = 0; i < textureRecords.Length; ++i) textureRecords[i] = Marshal.PtrToStructure<SceneTexture>(IntPtr.Add(frame.textures, i * 24));
             textureGeneration = frame.textureGeneration;
         }
+        // Normal imported nights also use an extra projected beam. The
+        // normal stock projector already reflects the receiving road texture.
+        bool captureBeams = raceNight && (MidnightMode || frameWords[31] > 0);
+        beamCount = 0;
+        beamLayoutValid = captureBeams;
         SceneLayoutReused = ReuseSceneLayout(frame);
         if (!SceneLayoutReused) MainViewExcludedRanges = MainViewExcludedVertices = MirrorViewExcludedRanges = MirrorViewExcludedVertices = 0;
         var source = NativeArrayUnsafeUtility.ConvertExistingDataToNativeArray<SceneVertex>(frame.vertices.ToPointer(), (int)frame.vertexCount, Allocator.None);
@@ -507,6 +547,8 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
                 if ((ulong)range.first + range.count > frame.vertexCount || range.lightScope > 3)
                     throw new InvalidOperationException("Scene range is outside its vertex/light bounds.");
                 var item = diagnosticPerfBaseline || rangeCacheOff ? GetRangeObject(ActiveMeshCount) : selectedRanges[i] ?? ClaimRangeObject();
+                if (beamLayoutValid && IsProjectedHeadlight(range))
+                    GatherBeam(range, (SceneVertex*)frame.vertices.ToPointer() + (int)range.first, item);
                 if(!diagnosticPerfBaseline&&!rangeCacheOff)selectedRanges[i]=item;
                 if (!SceneLayoutReused) ++ActiveMeshCount;
                 int layer = diagnosticViewCullingBaseline ? SceneLayer : LayerForViewMask(range.viewMask);
@@ -636,6 +678,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             AtomicSafetyHandle.Release(safety);
 #endif
         }
+        UploadBeamFrame();
         if (!SceneLayoutReused) RememberSceneLayout(frame);
         Color clear = new Color(frameWords[20], frameWords[21], frameWords[22], 1);
         // The host captures at the current output dimensions. Native race/demo
@@ -1065,6 +1108,64 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         var result = new RangeObject { gameObject = obj, mesh = mesh, renderer = renderer, material = material, depthGeometryOrder = objects.Count };
         objects.Add(result); return result;
     }
+    // Grade display copies of the arcade packets. Source simulation stays independent.
+    internal static void ApplyNightEnvironment(int views, float[] frames, int[] lights, int[] fog)
+    {
+        const float environment = .25f;
+        for (int view = 0; view < views; ++view)
+        {
+            int frame = view * 92;
+            for (int i = 0; i < 3; ++i) frames[frame + 20 + i] *= environment;
+            int lightBase = view * 624;
+            float dx = frames[frame + 28], dz = frames[frame + 30];
+            bool courseView = lights[lightBase + 156 + 152] != 0 || frames[frame + 31] > 0;
+            // 1 = Midnight with a car pose, 2 = Midnight without a usable pose.
+            frames[frame + 35] = courseView && dx * dx + dz * dz > .01f ? 1 : 2;
+            ScaleEnvironmentalLights(lights, lightBase + 156, environment);
+            // F(13).w carries separation only while the rival's actual
+            // lights are off. The broad fallback beam has a separate enable.
+            float gap = frames[frame + 55];
+            if (gap > 4)
+            {
+                float t = Math.Min((gap - 4) / 11, 1);
+                float factor = 1 - .975f * t * t * (3 - 2 * t);
+                ScaleEnvironmentalLights(lights, lightBase + 3 * 156, factor);
+            }
+        }
+        // Both views share the two fog colors. Preserve density and depth tables.
+        for (int i = 0; i < 3; ++i)
+        {
+            fog[i] = BitConverter.SingleToInt32Bits(BitConverter.Int32BitsToSingle(fog[i]) * environment);
+            fog[4 + i] = BitConverter.SingleToInt32Bits(BitConverter.Int32BitsToSingle(fog[4 + i]) * environment);
+        }
+    }
+
+    private static void ScaleEnvironmentalLights(int[] words, int packet, float factor)
+    {
+        if (words[packet + 152] == 0) return;
+        words[packet + 19] = ScalePackedRgb(words[packet + 19], factor);
+        words[packet + 20] = ScalePackedRgb(words[packet + 20], factor);
+        words[packet + 22] = ScalePackedRgb(words[packet + 22], factor);
+        words[packet + 23] = ScalePackedRgb(words[packet + 23], factor);
+        int count = words[packet + 153];
+        for (int i = 0; i < count; ++i)
+        {
+            int light = packet + 24 + i * 8;
+            // OriginalCourseLightingPacket sets bit 30 for local point/spot sources.
+            if ((words[light + 2] & (1 << 30)) != 0) continue;
+            int value = words[light + 1];
+            words[light + 1] = (ScalePackedRgb((int)((uint)value >> 8), factor) << 8) | (value & 255);
+        }
+    }
+
+    private static int ScalePackedRgb(int value, float factor)
+    {
+        int r = (int)(((value >> 16) & 255) * factor + .5f);
+        int g = (int)(((value >> 8) & 255) * factor + .5f);
+        int b = (int)((value & 255) * factor + .5f);
+        return (value & ~0xffffff) | (r << 16) | (g << 8) | b;
+    }
+
     private static void PackWords(int[] source, UInt4[] target)
     {
         for (int i = 0; i < target.Length; ++i) target[i] = new UInt4 {
@@ -1077,6 +1178,133 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         a.first=b.first=0;a.sourceIndex=b.sourceIndex=0;
         return UnsafeUtility.MemCmp(&a, &b, 64) == 0;
     }
+    private static bool IsProjectedHeadlight(SceneRange r) =>
+        (r.flags & 7) == 3 && r.pcw == 0x8a00071eu && (r.gmp & 512) != 0 &&
+        r.tsp >> 29 == 2 && ((r.tsp >> 26) & 7) == 1 && ((r.tsp >> 22) & 3) == 2;
+
+    private unsafe void GatherBeam(SceneRange range, SceneVertex* vertices, RangeObject owner)
+    {
+        // The authored model has two strips, eight triangles, and nine distinct
+        // ground samples. A different model/layout keeps its ordinary projector.
+        const int vertexCount = 24;
+        if (range.count % vertexCount != 0 || range.count / vertexCount > BeamSlots - beamCount ||
+            (beamCount != 0 && range.texture != beamTextureIndex) || !EnsureBeamLookup(range.texture))
+        {
+            beamLayoutValid = false;
+            return;
+        }
+        for (int first = 0; first < range.count; first += vertexCount)
+        {
+            int seen = 0;
+            for (int i = 0; i < vertexCount; ++i)
+            {
+                var v = vertices[first + i];
+                int u = Mathf.RoundToInt(v.uv.x * 2), w = Mathf.RoundToInt(v.uv.y * 2);
+                if ((uint)u > 2 || (uint)w > 2 || !(Mathf.Abs(v.uv.x - u * .5f) < .001f) ||
+                    !(Mathf.Abs(v.uv.y - w * .5f) < .001f) || !(Mathf.Abs(v.position.y) < 10000000))
+                {
+                    beamLayoutValid = false;
+                    return;
+                }
+                int index = w * 3 + u;
+                beamPoints[index] = v.position;
+                beamIntensity[index] = v.color.x;
+                seen |= 1 << index;
+            }
+            Vector3 origin = beamPoints[0], alongU = beamPoints[2] - origin, alongV = beamPoints[6] - origin;
+            float determinant = alongU.x * alongV.z - alongU.z * alongV.x;
+            if (seen != 511 || !(Mathf.Abs(determinant) > .01f))
+            {
+                beamLayoutValid = false;
+                return;
+            }
+            // A missed native collision query can leave a point from an older
+            // frame. Never extrapolate that footprint onto unrelated scenery.
+            for (int row = 0; row < 3; ++row)
+            for (int col = 0; col < 3; ++col)
+            {
+                Vector3 error = beamPoints[row * 3 + col] - origin - alongU * (col * .5f) - alongV * (row * .5f);
+                if (!(error.x * error.x + error.z * error.z < .01f)) { beamLayoutValid = false; return; }
+            }
+            int start = beamCount * BeamStride;
+            beamVectors[start] = new Vector4(alongV.z / determinant, -alongV.x / determinant, origin.x, origin.z);
+            beamVectors[start + 1] = new Vector4(-alongU.z / determinant, alongU.x / determinant, 0, 0);
+            for (int row = 0; row < 3; ++row)
+            {
+                int firstPoint = row * 3;
+                beamVectors[start + 2 + row] = new Vector4(beamPoints[firstPoint].y, beamPoints[firstPoint + 1].y, beamPoints[firstPoint + 2].y, 0);
+                beamVectors[start + 5 + row] = new Vector4(beamIntensity[firstPoint], beamIntensity[firstPoint + 1], beamIntensity[firstPoint + 2], 0);
+            }
+            beamOwners[beamCount++] = owner;
+        }
+    }
+
+    private unsafe bool EnsureBeamLookup(uint index)
+    {
+        if (index == beamTextureIndex && textureGeneration == beamTextureGeneration) return true;
+        if (index >= textureRecords.Length) return false;
+        var image = textureRecords[index];
+        if (image.argb == IntPtr.Zero || image.width < BeamResolution || image.height < BeamResolution ||
+            image.width > 512 || image.height > 512 || image.pixelCount != (ulong)image.width * image.height ||
+            image.width % BeamResolution != 0 || image.height % BeamResolution != 0) return false;
+        int width = (int)image.width, sx = width / BeamResolution, sy = (int)image.height / BeamResolution;
+        var pixels = (uint*)image.argb.ToPointer();
+        for (int row = 0; row < BeamResolution; ++row)
+        for (int col = 0; col < BeamResolution; ++col)
+        {
+            // Linear source bytes in the same row order as Texture(). The
+            // RGB565 lamp mask has small differences between its channels.
+            float luminance = 0;
+            for (int y = 0; y < sy; ++y)
+            for (int x = 0; x < sx; ++x)
+            {
+                uint p = pixels[(row * sy + y) * width + col * sx + x];
+                luminance += ((p >> 16) & 255) * .2126f + ((p >> 8) & 255) * .7152f + (p & 255) * .0722f;
+            }
+            int sample = row * BeamResolution + col;
+            beamLut[sample >> 2][sample & 3] = luminance / (255 * sx * sy);
+        }
+        framesBuffer.SetData(beamLut, 0, BeamLutStart, beamLut.Length);
+        beamTextureIndex = index;
+        beamTextureGeneration = textureGeneration;
+        return true;
+    }
+
+    private bool RefreshBeamState(int slot)
+    {
+        var owner = beamOwners[slot];
+        int mask = 0;
+        float fill = 0;
+        if (owner.renderer.enabled && !owner.renderer.forceRenderingOff && owner.gameObject.activeInHierarchy)
+        {
+            var material = owner.renderer.sharedMaterial;
+            if (material != null && material.shader == headlightShader)
+            {
+                fill = Mathf.Clamp01(material.GetFloat(BeamFill));
+                if (fill > 0) mask = material.GetInteger(BeamViewMask) & (int)owner.materialRange.viewMask;
+            }
+        }
+        int index = slot * BeamStride + 1;
+        if (beamVectors[index].z == mask && beamVectors[index].w == fill) return false;
+        beamVectors[index].z = mask;
+        beamVectors[index].w = fill;
+        return true;
+    }
+
+    private void UploadBeamFrame()
+    {
+        if (!beamLayoutValid) beamCount = 0;
+        if (beamCount == 0 && !hadBeamData) return;
+        for (int slot = 0; slot < beamCount; ++slot) RefreshBeamState(slot);
+        for (int slot = beamCount; slot < BeamSlots; ++slot)
+        {
+            beamOwners[slot] = null;
+            beamVectors[slot * BeamStride + 1] = Vector4.zero;
+        }
+        framesBuffer.SetData(beamVectors, 0, BeamDataStart, beamVectors.Length);
+        hadBeamData = beamCount != 0;
+    }
+
     private void ConfigureMaterial(Material m, SceneRange r, int queue)
     {
         bool original = (r.flags & 1) != 0;
@@ -1088,8 +1316,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             ? directSceneShader : sceneShader;
         // lightobj chunk 7's original noLight, destination-color projector.
         // Keep other emissive effects and course materials on their own path.
-        if ((r.flags & 7) == 3 && r.pcw == 0x8a00071eu && (r.gmp & 512) != 0 &&
-            r.tsp >> 29 == 2 && ((r.tsp >> 26) & 7) == 1 && ((r.tsp >> 22) & 3) == 2)
+        if (IsProjectedHeadlight(r))
             wanted = headlightShader;
         if (m.shader != wanted) m.shader = wanted;
         m.renderQueue = queue;
@@ -1100,7 +1327,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         uint list = original ? (r.pcw >> 24) & 7 : 0;
         // Keep cars, skies/unlit artwork, UI, projected headlights and
         // translucent shadow overlays out of the scenery exposure curve.
-        m.SetFloat("_TrackSurface", IsCourseGeometry(r) && list != 2 &&
+        m.SetFloat("_TrackSurface", (r.flags & 64) != 0 ? -1 : IsCourseGeometry(r) && list != 2 &&
             (r.flags & 2) == 0 && (r.gmp & 512) == 0 ? 1 : 0);
         // The source translucent list is auto-sorted per pixel by the original
         // hardware, which compares greater-or-equal and does not write depth.
@@ -1236,13 +1463,13 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     {
         if(Array.IndexOf(Environment.GetCommandLineArgs(),"-hakone-smoke")<0)
             throw new InvalidOperationException("Lamp capture requires the isolated Hakone smoke check.");
-        if(enabled){framesBuffer.SetData(frameVectors);return;}
+        if(enabled){framesBuffer.SetData(frameVectors,0,0,frameVectors.Length);return;}
         var sample=(Vector4[])frameVectors.Clone();
         for(int view=0;view<2;view++){
             if(carOnly)sample[view*23+7].w=0;
             else for(int row=14;row<22;row++)sample[view*23+row].w=0;
         }
-        framesBuffer.SetData(sample);
+        framesBuffer.SetData(sample,0,0,sample.Length);
     }
     private void ApplyDiagnosticCamera(ref SceneCamera camera)
     {

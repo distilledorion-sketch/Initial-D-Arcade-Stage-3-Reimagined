@@ -1108,6 +1108,8 @@ public sealed class Idas3SceneGame : MonoBehaviour
         if (Status.state != 1 || Status.reserved != 1)
             throw new InvalidOperationException("Unity scene simulation did not initialize correctly. " + Idas3Native.Error());
         double began = performanceDiagnostics ? Time.realtimeSinceStartupAsDouble : 0;
+        scene.AttractPresentation = (Status.flags & 1u) != 0 && Status.frontendStage == 0;
+        scene.MidnightMode = OnlineRace && multiplayer.RaceMidnightMode;
         scene.ApplyFrame();
         timeAttackGhost?.ApplyFrame();
         if (performanceDiagnostics) RendererMilliseconds = (float)((Time.realtimeSinceStartupAsDouble - began) * 1000);

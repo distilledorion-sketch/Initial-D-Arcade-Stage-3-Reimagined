@@ -598,9 +598,10 @@ namespace Idas3.Multiplayer
                 yield return CaptureMenu("room-rules");
                 if(!WorldOnly){
                     if(role=="host"){
+                        yield return VerifyRuleNavigation("MIDNIGHT MODE",()=>session.MidnightModeEnabled);
                         yield return VerifyRuleNavigation("BOOST",()=>session.BoostEnabled);
                         yield return VerifyRuleNavigation("CAR COLLISIONS",()=>session.CollisionsEnabled);
-                        File.WriteAllText(Path.Combine(root,"controller-rules-passed.txt"),"Both rules toggled twice through menu navigation and retained focus.\n");
+                        File.WriteAllText(Path.Combine(root,"controller-rules-passed.txt"),"Midnight Mode, Boost and Car Collisions each toggled twice through menu navigation and retained focus.\n");
                     }else yield return Until(()=>File.Exists(Path.Combine(peerRoot,"controller-rules-passed.txt")),20,"Host rule navigation test did not finish");
                 }
             }

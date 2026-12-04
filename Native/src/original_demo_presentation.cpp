@@ -178,7 +178,7 @@ const Mesh& OriginalDemoPresentation::mesh(const original::OriginalDemoData& dat
     if(meshFrame_==cursor.frame&&meshTimeline_==timeline)return mesh_;
     mesh_.vertices.clear();mesh_.ranges.clear();const auto& camera=data.camera(cursor.frame).world;
     const Vec3 eye=Vec3{camera[12],camera[13],camera[14]}+cameraOffset(cursor.frame);
-    mesh_.originalCar(scene_.backgroundModel,scene_.backgroundAssembly(eye),{},0,unsigned(scene_.textures.size()));
+    mesh_.originalBackground(scene_.backgroundModel,scene_.backgroundAssembly(eye),unsigned(scene_.textures.size()));
     // Mark the banks before car append so equal materials cannot coalesce
     // scenery and a car into one range with the wrong light scope.
     for(auto& range:mesh_.ranges)range.courseGeometry=true;
@@ -194,6 +194,10 @@ const Mesh& OriginalDemoPresentation::mesh(const original::OriginalDemoData& dat
     }
     const auto& shot=data.shots()[cursor.shot];
     std::array<original::OriginalCarLighting,2> carLights;
+    const auto& bodies=positions_[cursor.frame].body;
+    mesh_.unlitRivalDistance=original::OriginalDemoData::lightEffectsOn(timeline,1)?0:length(bodies[1]-bodies[0]);
+    const auto& lead=data.actor(cursor.frame,0);
+    mesh_.setRearBumper(cars_.at(shot.enemies[0]).low.z,bodies[0],{lead.f(0),lead.f(4),lead.f(8)},demoBodyAxes(lead)[2]);
     for(unsigned slot=0;slot<2;++slot){
         auto& car=cars_.at(shot.enemies[slot]);const auto& actor=data.actor(cursor.frame,slot);
         CarWheelPose wheels;wheels.steeringRadians=actor.f(60);

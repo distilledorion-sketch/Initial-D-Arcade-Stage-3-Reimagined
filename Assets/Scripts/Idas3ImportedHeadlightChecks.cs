@@ -77,7 +77,8 @@ public static class Idas3ImportedHeadlightChecks
             check(report.originalPassDifferences==0,"Headlight source pass differs from original shader");
             check(report.maskedDifferences==0,"Headlight fill ignored the native view mask");
             check(report.darkerPixels==0,"Headlight correction darkened pixels");
-            check(importedNight?report.brighterPixels>1000:report.brighterPixels==0,"Headlight fill did not respect imported-night scope");
+            bool expectFill=importedNight||(!scene.AttractPresentation&&scene.MidnightMode&&frame[23]>.5f&&projectors.Length>0);
+            check(expectFill?report.brighterPixels>1000:report.brighterPixels==0,"Headlight fill did not match the course and night lighting setting");
             report.passed=true;File.WriteAllText(Path.Combine(output,"headlights.json"),JsonUtility.ToJson(report,true));
         }
         finally {

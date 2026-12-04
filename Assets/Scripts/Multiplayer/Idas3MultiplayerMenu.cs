@@ -441,8 +441,12 @@ namespace Idas3.Multiplayer
         private static string Safe(string text,string fallback="")=>string.IsNullOrWhiteSpace(text)?fallback:text;
         private static string Track(int course)=>course>=0&&course<Courses.Length?Courses[course]:"SELECT COURSE";
         private static string Direction(int course,bool reverse)=>Idas3CourseCatalog.DirectionLabel(course,reverse);
-        private static string Conditions(int course,bool reverse,bool wet,bool night)=>Idas3MenuLocalization.T(Direction(course,reverse))+" / "+Idas3MenuLocalization.T(course==8?"SNOW":wet?"WET":"DRY")+" / "+Idas3MenuLocalization.T(night?"NIGHT":"DAY");
-        private static string PickSummary(Idas3RaceChoice c)=>Track(c.Course)+" / "+Conditions(c.Course,c.Reverse,c.Wet,c.Night);
+        private static string Conditions(int course,bool reverse,bool wet,bool night,bool midnight)
+        {
+            string time=night?(midnight?"MIDNIGHT":"NIGHT"):"DAY";
+            return Idas3MenuLocalization.T(Direction(course,reverse))+" / "+Idas3MenuLocalization.T(course==8?"SNOW":wet?"WET":"DRY")+" / "+Idas3MenuLocalization.T(time);
+        }
+        private string PickSummary(Idas3RaceChoice c)=>Track(c.Course)+" / "+Conditions(c.Course,c.Reverse,c.Wet,c.Night,session.MidnightModeEnabled);
         private void Text(Rect r,string text,GUIStyle style,Color? color=null,bool translate=true){var old=GUI.contentColor;GUI.contentColor=color??(style==small||style==wrapped?Muted:Color.white);Idas3MenuLocalization.Label(r,text,style,translate);GUI.contentColor=old;}
         private bool ActionButton(Rect r,string text,bool enabled=true,bool primary=false,string identity=null,bool translate=true){
             string id=identity??r.x+":"+r.y+":"+text;
@@ -685,18 +689,19 @@ namespace Idas3.Multiplayer
             if(ActionButton(new Rect(516,205,29,35),"<",change))ChangeOptions(session.NextAvailableCourse(c.Course,-1),c.Reverse,c.Wet,c.Night);
             Text(new Rect(550,205,266,35),Track(c.Course),button);
             if(ActionButton(new Rect(825,205,29,35),">",change))ChangeOptions(session.NextAvailableCourse(c.Course,1),c.Reverse,c.Wet,c.Night);
-            OptionRow(249,"DIRECTION",Direction(c.Course,c.Reverse),change,()=>ChangeOptions(c.Course,!c.Reverse,c.Wet,c.Night));
-            OptionRow(294,"SURFACE",c.Course==8?"SNOW":c.Wet?"WET":"DRY",change&&c.Course!=8,()=>ChangeOptions(c.Course,c.Reverse,!c.Wet,c.Night));
-            OptionRow(339,"TIME",c.Night?"NIGHT":"DAY",change&&!Idas3CourseCatalog.RequiresNight(c.Course),()=>ChangeOptions(c.Course,c.Reverse,c.Wet,!c.Night));
-            OptionRow(384,"BOOST",session.BoostEnabled?"ON":"OFF",change&&session.IsHost,()=>session.SetBoost(!session.BoostEnabled));
-            OptionRow(429,"CAR COLLISIONS",session.CollisionsEnabled?"ON":"OFF",change&&session.IsHost,()=>session.SetCollisions(!session.CollisionsEnabled));
+            OptionRow(245,"DIRECTION",Direction(c.Course,c.Reverse),change,()=>ChangeOptions(c.Course,!c.Reverse,c.Wet,c.Night));
+            OptionRow(284,"SURFACE",c.Course==8?"SNOW":c.Wet?"WET":"DRY",change&&c.Course!=8,()=>ChangeOptions(c.Course,c.Reverse,!c.Wet,c.Night));
+            OptionRow(323,"TIME",c.Night?"NIGHT":"DAY",change&&!Idas3CourseCatalog.RequiresNight(c.Course),()=>ChangeOptions(c.Course,c.Reverse,c.Wet,!c.Night));
+            OptionRow(362,"MIDNIGHT MODE",session.MidnightModeEnabled?"ON":"OFF",change&&session.CanSetMidnightMode,()=>session.SetMidnightMode(!session.MidnightModeEnabled));
+            OptionRow(401,"BOOST",session.BoostEnabled?"ON":"OFF",change&&session.IsHost,()=>session.SetBoost(!session.BoostEnabled));
+            OptionRow(440,"CAR COLLISIONS",session.CollisionsEnabled?"ON":"OFF",change&&session.IsHost,()=>session.SetCollisions(!session.CollisionsEnabled));
         }
         private void SelectedCourse(){
             Section(new Rect(498,150,376,340),ResultsVisible||session.StateName=="Returning"?"RESULT":"RACE COURSE");
             if(ResultsVisible||session.StateName=="Returning")Text(new Rect(517,214,337,74),Safe(session.ResultText,"RETURNING TO LOBBY…"),heading);
             else Text(new Rect(517,213,337,43),session.CourseWinnerSlot==(session.IsHost?0:1)?"YOUR PICK SELECTED":"OPPONENT PICK SELECTED",small);
             Text(new Rect(517,288,337,36),Track(session.Course),heading);
-            Text(new Rect(517,337,337,46),Conditions(session.Course,session.Reverse,session.Wet,session.Night),wrapped,Color.white);
+            Text(new Rect(517,337,337,46),Conditions(session.Course,session.Reverse,session.Wet,session.Night,session.RaceMidnightMode),wrapped,Color.white);
             Text(new Rect(517,398,337,41),Idas3MenuLocalization.Format("BOOST {0} / CAR COLLISIONS {1}",Idas3MenuLocalization.T(session.BoostEnabled?"ON":"OFF"),Idas3MenuLocalization.T(session.CollisionsEnabled?"ON":"OFF")),wrapped);
             Text(new Rect(517,451,337,28),session.CountdownText,small);
         }

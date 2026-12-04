@@ -9,11 +9,11 @@ JOIN DISCORD: [https://discord.gg/mJCZ5AvBb](https://discord.gg/fUZySYrPss)
 
 ## Play
 
-1. Download **Initial-D-Setup-0.3.95.66.zip** from **Releases**. Extract it and run **Install Initial D Arcade Stage 3 Reimagined.exe**.
+1. Download **Initial-D-Setup-0.3.95.67.zip** from **Releases**. Extract it and run **Install Initial D Arcade Stage 3 Reimagined.exe**.
 2. Choose a writable game folder. Supply either the English GDS-0033 CHD with `317-0384-COM.pic` or `initdv3e.zip`, or the Japanese Rev C GDS-0032C CHD with `317-0379-jpn.pic` or `initdv3j.zip`. One matching pair supplies the complete regional game. **Options → Gameplay** lets you change the custom menu language independently and switch ROM regions on restart.
 3. Launch **Initial D Arcade Stage 3 Reimagined.exe**. Extract optional tracks into `Mods/Maps` beside the game, then open **Mods** in Time Attack to select one. [Download mod maps on GameBanana](https://gamebanana.com/games/26479)
 
-**Windows update .66** is available through the in-game updater, with smaller direct downloads from .58, .64 and .65. The standalone setup can also update your existing game folder. Keep older copies of the game closed during the first launch so setup can migrate your previous player files into `UserData`. Keep this folder when moving or backing up the game.
+Select **Update** in the game to install Windows update **.67**. The standalone setup can also update your existing game folder. Keep older copies of the game closed during the first launch so setup can migrate your previous player files into `UserData`. Keep this folder when moving or backing up the game.
 
 If an earlier update opened with a blank card or default settings, choose your previous installation when prompted. You can also open **Recover Saves and Settings.cmd** in the game folder and select the old folder on any drive. Restore includes card progress, controls, local records, HUD artwork, tachometers and ornaments. Replaced data is backed up in `UserData/Save recovery backups`.
 
@@ -28,6 +28,7 @@ Optional [Discord Rich Presence](docs/discord/README.md) shows **Initial D Arcad
 - Original course and car selections, plus Hakone, Sadamine, Enna Skyline, Momiji Line, Tsubaki Line, Gunsai, Odawara and the longer Special Stage layouts of Myogi and Usui.
 - Special Stage courses support Time Attack rankings, replays and online battles, with downhill/uphill and dry/wet options at night.
 - Day, night and weather conditions supported by each course.
+- Optional **Midnight Mode** for darker online night races. The host controls it from the room, and both drivers can see the selection before readying up.
 - Controller, keyboard and supported wheel input. Controller vibration uses original road, engine/speed, contact and gear-change calculations, with an on/off switch and strength slider under Options > Steering & Wheel (default: on, 50%). Supported wheels also use the original steering-force and damping calculations.
 - Personal saves, progression, tuning and a Full Tune option.
 - Community Time Attack rankings with time-only submissions.

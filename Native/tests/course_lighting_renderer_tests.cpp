@@ -4,8 +4,30 @@
 #include <iostream>
 using namespace idas3;
 void require(bool pass,const char* message){if(!pass)throw std::runtime_error(message);}
+static void checkNightScenePacket(Renderer& renderer){
+    UnitySceneCapture capture;
+    OriginalRearViewFrame rear;rear.eye={10,6,14};rear.target={10,6,13};
+    const Vec3 actor{10,6,14},body{10,6.3f,14.05f};
+    for(float rearExtent:{1.6392f,2.3f})for(float pitch:{-.28f,0.f,.28f}){
+        const Vec3 heading{0,-std::sin(pitch),std::cos(pitch)};
+        Mesh mesh;mesh.unlitRivalDistance=55;
+        mesh.setRearBumper(-rearExtent,body,actor,heading);
+        const float expected=dot(actor+Vec3{0,.6f,0}-(body-heading*rearExtent),heading);
+        capture.capture(renderer,mesh,actor,actor+heading,true,false,nullptr,false,nullptr,&rear,{});
+        for(int view=0;view<2;++view){
+            const auto* words=capture.frame().frameConstants+92*view;
+            require(std::abs(words[39]-expected)<.0002f,"Camera received an incorrect rear bumper on a slope");
+            require(words[55]==55,"Camera lost the unlit opponent distance");
+        }
+    }
+    Mesh empty;
+    capture.capture(renderer,empty,actor,actor+Vec3{0,0,1},false,false,nullptr,false,nullptr,nullptr,{});
+    const auto* words=capture.frame().frameConstants;
+    require(words[39]==0&&words[55]==0&&words[92+39]==0&&words[92+55]==0,"A later scene retained the previous night lighting state");
+}
 int main()try{
     Renderer renderer;require(renderer.initialize(nullptr,640,480,true),renderer.error.c_str());
+    checkNightScenePacket(renderer);
     renderer.vehiclePosition=renderer.opponentPosition={10000,10000,10000};
     const auto path=std::filesystem::temp_directory_path()/"idas3-course-lighting-check.bmp";
     auto capture=[&](const Mesh& mesh,bool lights,bool night=true,const OriginalRearViewFrame* rear=nullptr){

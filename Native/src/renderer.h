@@ -38,6 +38,9 @@ struct MeshRange {
     // Explicit car-owner source culling, independent of lighting. Reflections
     // require a separate owner opt-in; singular/billboard instances are excluded.
     bool sourceFaceCulling=false;
+    // Dedicated course background model. Lamps and other unlit course meshes
+    // use the same source material flags and must keep their own lighting.
+    bool courseBackground=false;
     // Nonzero only for a complete, immutable cached vertex range. Material
     // ownership may change independently. Appending vertices invalidates it.
     std::uint64_t geometryId=0;
@@ -50,24 +53,33 @@ public:
     std::vector<Vertex> vertices;
     std::vector<MeshRange> ranges;
     bool borrowCachedGeometry=false;
+    // Per draw, in course meters. Zero for a lit or absent rival.
+    float unlitRivalDistance=0;
+    float rearBumperDistance=0;
+    void setRearBumper(float localMinZ,Vec3 body,Vec3 actor,Vec3 heading){
+        // The light origin is elevated above the actor. Project that offset
+        // onto the tilted body's forward axis before measuring past the bumper.
+        rearBumperDistance=(localMinZ<0?-localMinZ:2.f)+dot(actor+Vec3{0,.6f,0}-body,heading);
+    }
     void append(const Mesh& mesh);
     void beginRange(std::uint32_t texture=0xffffffff,std::uint32_t tsp=0,
         std::uint32_t pcw=0,std::uint32_t isp=0,std::uint32_t gmp=0,bool original=false,bool emissive=false,
         std::uint32_t gloss=0,bool billboard=false,
-        std::optional<std::array<float,3>> originalLightDirection=std::nullopt,bool courseLighting=false,std::uint32_t viewMask=3,std::uint32_t carLighting=0,bool courseGeometry=false,bool sourceFaceCulling=false);
+        std::optional<std::array<float,3>> originalLightDirection=std::nullopt,bool courseLighting=false,std::uint32_t viewMask=3,std::uint32_t carLighting=0,bool courseGeometry=false,bool sourceFaceCulling=false,bool courseBackground=false);
     void triangle(Vec3 a,Vec3 b,Vec3 c,Color color);
     void quad(Vec3 a,Vec3 b,Vec3 c,Vec3 d,Color color);
     void box(Vec3 center,Vec3 size,float yaw,Color color);
     void tree(Vec3 base,float height);
     void car(Vec3 pos,float yaw,Color color,bool braking,float steer=0);
     void originalCar(const NativeModel& model,const NativeAssembly& assembly,Vec3 pos,float yaw,std::uint32_t textureBase=0);
+    void originalBackground(const NativeModel& model,const NativeAssembly& assembly,std::uint32_t textureBase);
     // Presentation pose in host model coordinates, matrix order Y-X-Z.
     // Original actor convention: yaw=d10+pi, pitch=-d0C, roll=-d14.
     // RY(y)RX(p)RZ(r)RY(pi) = RY(y+pi)RX(-p)RZ(-r): the model
     // faces+Z while original travel faces-Z. Uses host trig, not FSCA parity.
     void originalCar(const NativeModel& model,const NativeAssembly& assembly,Vec3 pos,
         float yaw,float pitch,float roll,std::uint32_t textureBase=0,
-        std::span<const std::uint32_t> illuminatedChunks={},bool sourceFaceCulling=false,bool reflectedFaceCulling=false);
+        std::span<const std::uint32_t> illuminatedChunks={},bool sourceFaceCulling=false,bool reflectedFaceCulling=false,bool courseBackground=false);
     void originalWorldChunk(const NativeModel& model,std::uint32_t chunk,std::uint32_t textureBase=0);
 };
 // Source course assemblies are immutable until the scene is reloaded. Keep

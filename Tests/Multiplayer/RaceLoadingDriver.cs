@@ -7,7 +7,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using Idas3.Multiplayer;
-internal static class RaceLoadingDriver
+internal static partial class RaceLoadingDriver
 {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
     static void Check(bool value,string text){if(!value)throw new InvalidOperationException(text);Console.WriteLine("PASS\t"+text);}
@@ -17,7 +17,9 @@ internal static class RaceLoadingDriver
     {
         internal readonly Idas3MultiplayerSession Session;
         internal readonly Idas3EosTransport Transport;
-        internal Fixture(bool host=false){
+        readonly bool midnightCapable;
+        internal Fixture(bool host=false,bool midnightCapable=false){
+            this.midnightCapable=midnightCapable;
             UnityEngine.Time.realtimeSinceStartupAsDouble=10;
             Idas3MultiplayerNative.Starts=Idas3MultiplayerNative.Releases=0;
             Session=new Idas3MultiplayerSession(8,Path.Combine(Path.GetTempPath(),"idas3-loading-fixture-unavailable"));
@@ -28,6 +30,7 @@ internal static class RaceLoadingDriver
                 w.Write("fixture-build");w.Write(!host);w.Write("Fixture peer");w.Write(8);w.Write(0u);
                 Choice(w);w.Write(0u);w.Write(0u);w.Write(1u);w.Write(0u);
                 var car=new Idas3OnlineCar{Selection=13};car.Words[4]=8;car.Write(w);w.Write(Idas3RankedMaps.AvailableMask);
+                if(midnightCapable)w.Write((byte)1);
             }));
             Check(Session.HandshakeComplete,"Production compatibility handshake admitted the fixture peer");
             Session.BeforeFrame();Session.CompleteChallengerPresentation();
@@ -43,7 +46,7 @@ internal static class RaceLoadingDriver
             }
         }
         internal void Load(ulong race){
-            Transport.Deliver(Packet(4,w=>{w.Write(race);w.Write((uint)Get(Session,"revision"));w.Write(0);Choice(w);}));
+            Transport.Deliver(Packet(4,w=>{w.Write(race);w.Write((uint)Get(Session,"revision"));w.Write(0);Choice(w);if(midnightCapable)w.Write(false);}));
         }
         internal int Sent(byte kind)=>Transport.Sent.Count(p=>p[6]==kind);
         internal void Present(ulong race){
@@ -217,5 +220,6 @@ internal static class RaceLoadingDriver
             }
         }
     }
-    static int Main(string[] args){try{if(args.Contains("baseline"))Baseline();else{Guest();Host();Timeout();LeaveNotice();TcpHostLoad(false);TcpHostLoad(true);}return 0;}catch(Exception e){Console.Error.WriteLine(e);return 1;}}
+    static partial void MidnightRoom();
+    static int Main(string[] args){try{if(args.Contains("baseline"))Baseline();else{Guest();Host();Timeout();LeaveNotice();TcpHostLoad(false);TcpHostLoad(true);MidnightRoom();}return 0;}catch(Exception e){Console.Error.WriteLine(e);return 1;}}
 }

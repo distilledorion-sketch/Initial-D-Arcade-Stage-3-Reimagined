@@ -5,8 +5,8 @@ typedef struct Idas3SceneVertex { float position[3],normal[3],color[4],uv[2],off
 typedef struct Idas3SceneRange {
     uint32_t first,count,texture,tsp,pcw,isp,gmp,flags,gloss,lightScope,viewMask,sourceIndex;
     // flags:1 original,2 emissive,4 billboard,8 showroom light override,
-    //16 course geometry,32 ordinary-car source face culling. Neither marker
-    // changes lightScope or the authored ISP culling bits.
+    //16 course geometry,32 ordinary-car source face culling,64 course background.
+    // These ownership markers leave the source lighting and ISP words intact.
     float lightDirection[4];
 } Idas3SceneRange;
 typedef struct Idas3SceneTexture { uint32_t width,height; uint64_t pixelCount; const uint32_t* argb; } Idas3SceneTexture;

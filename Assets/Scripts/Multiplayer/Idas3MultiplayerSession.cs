@@ -38,6 +38,8 @@ namespace Idas3.Multiplayer
     {
         const uint Magic = 0x504D3349;
         const ushort Protocol = 14;
+        const byte MidnightCapability = 1;
+        bool peerSupportsMidnight;
         int sentCourseMask,commonCourses;
         enum Packet : byte { Hello=1, Lobby, Player, Load, Loaded, Release, ReleaseAck, Pose, Ping, Pong, Finish, Results, Leave, ReturnRequest, ReturnLobby, ReturnAck, RecordUpdate, AuthorityInputs, LobbyChat, LeaveRace }
         const double RaceLeaveTimeout = 3;
@@ -274,6 +276,14 @@ namespace Idas3.Multiplayer
         public bool Reverse => SelectedChoice.Reverse;
         public bool Wet => SelectedChoice.Wet;
         public bool Night => SelectedChoice.Night;
+        public bool MidnightModeEnabled { get; private set; }
+        public bool CanSetMidnightMode => IsHost && peerSupportsMidnight && HandshakeComplete && state=="Lobby" && !nativeRace && !HasCourseDraw && !Busy;
+        public bool RaceMidnightMode => HasCourseDraw && selectedChoice.Night && MidnightModeEnabled;
+        public void SetMidnightMode(bool enabled) {
+            if(!CanSetMidnightMode || MidnightModeEnabled==enabled)return;
+            MidnightModeEnabled=enabled;localReady=remoteReady=false;++revision;
+            SendLobby();
+        }
         public bool BoostEnabled { get; private set; } = true;
         public bool CollisionsEnabled { get; private set; } = true;
         public void SetCollisions(bool enabled) {
@@ -515,7 +525,7 @@ namespace Idas3.Multiplayer
         void SendPlayer() { Send(Packet.Player,w=>{w.Write(revision);w.Write(localPlayerSerial);w.Write(LocalCar);WriteChoice(w,LocalChoice);w.Write(localReady);WriteRecord(w,LocalRecord);LocalSavedCar.Write(w);}); }
         void SendLobby()
         {
-            Send(Packet.Lobby,w=>{w.Write(revision);w.Write(remotePlayerSerial);WriteChoice(w,LocalChoice);WriteChoice(w,RemoteChoice);w.Write(LocalCar);w.Write(remoteCar);w.Write(localReady);w.Write(remoteReady);WriteRecord(w,LocalRecord);LocalSavedCar.Write(w);w.Write(BoostEnabled);w.Write(CollisionsEnabled);});
+            Send(Packet.Lobby,w=>{w.Write(revision);w.Write(remotePlayerSerial);WriteChoice(w,LocalChoice);WriteChoice(w,RemoteChoice);w.Write(LocalCar);w.Write(remoteCar);w.Write(localReady);w.Write(remoteReady);WriteRecord(w,LocalRecord);LocalSavedCar.Write(w);w.Write(BoostEnabled);w.Write(CollisionsEnabled);if(peerSupportsMidnight)w.Write(MidnightModeEnabled);});
         }
         static void WriteRecord(BinaryWriter writer,Idas3BattleRecord record) {
             writer.Write(record.battles);writer.Write(record.wins);writer.Write(record.level);writer.Write(record.streak);
@@ -525,6 +535,15 @@ namespace Idas3.Multiplayer
             Require(record.Valid,"Invalid driver battle record.");return record;
         }
         static void WriteChoice(BinaryWriter w,Idas3RaceChoice choice) {w.Write(choice.Course);w.Write(choice.Reverse);w.Write(choice.Wet);w.Write(choice.Night);}
+        bool ReadMidnightRule(BinaryReader reader)
+        {
+            long remaining=reader.BaseStream.Length-reader.BaseStream.Position;
+            Require(remaining==(peerSupportsMidnight?1:0),"Unexpected Midnight Mode data for this peer.");
+            if(!peerSupportsMidnight)return false;
+            byte value=reader.ReadByte();
+            Require(value<=1,"Invalid Midnight Mode setting.");
+            return value==1;
+        }
         Idas3RaceChoice ReadChoice(BinaryReader r,bool negotiated=true)
         {
             int course=r.ReadInt32(); bool reverse=r.ReadBoolean(),wet=r.ReadBoolean(),night=r.ReadBoolean();
@@ -538,7 +557,7 @@ namespace Idas3.Multiplayer
             if (transport.Connected) {
                 if (!helloSent) { ResetPeer(); helloSent=true; lastHeard=Now; operationAt=Now; state="Connecting";
                     sentCourseMask=Idas3RankedMaps.AvailableMask;
-                    Send(Packet.Hello,w=>{w.Write(Compatibility());w.Write(IsHost);w.Write(Clean(transport.LocalName));w.Write(LocalCar);w.Write(localPlayerSerial);WriteChoice(w,LocalChoice);WriteRecord(w,LocalRecord);LocalSavedCar.Write(w);w.Write(sentCourseMask);}); }
+                    Send(Packet.Hello,w=>{w.Write(Compatibility());w.Write(IsHost);w.Write(Clean(transport.LocalName));w.Write(LocalCar);w.Write(localPlayerSerial);WriteChoice(w,LocalChoice);WriteRecord(w,LocalRecord);LocalSavedCar.Write(w);w.Write(sentCourseMask);w.Write(MidnightCapability);}); }
             } else if (HandshakeComplete || nativeRace || helloSent) {
                 if(state=="Returning"&&recordCommitted){ReturnToMode();return;}
                 if(nativeRace){DisconnectRace("Connection to the other driver was lost.");return;}
@@ -622,8 +641,10 @@ namespace Idas3.Multiplayer
                         uint helloSerial=r.ReadUInt32();var helloChoice=ReadChoice(r,false);var helloRecord=ReadRecord(r);var helloCar=Idas3OnlineCar.Read(r,car);
                         Require(build==Compatibility(),"Both drivers need the same game build. Copy the complete Current folder to the other PC.");
                         Require(host!=IsHost && name.Length<=128 && car>=0 && car<35,"Invalid driver handshake.");
-                        if (HandshakeComplete) { Require(sender==remoteNonce,"Driver session changed unexpectedly."); break; }
                         int advertised=r.ReadInt32();
+                        byte capabilities=m.Position<m.Length?r.ReadByte():(byte)0;
+                        if (HandshakeComplete) { Require(sender==remoteNonce,"Driver session changed unexpectedly."); break; }
+                        peerSupportsMidnight=(capabilities & MidnightCapability)!=0;
                         Require((advertised&Idas3RankedMaps.ArcadeMask)==Idas3RankedMaps.ArcadeMask&&(advertised>>Idas3CourseCatalog.Count)==0,"Invalid course list.");
                         commonCourses=sentCourseMask&advertised;
                         var fallback=new Idas3RaceChoice(3,false,false,true);
@@ -641,13 +662,15 @@ namespace Idas3.Multiplayer
                         int hostCar=r.ReadInt32(),guestCar=r.ReadInt32();
                         Require(hostCar>=0&&hostCar<35&&guestCar>=0&&guestCar<35,"Invalid car selection.");
                         bool hostReady=r.ReadBoolean(),guestReady=r.ReadBoolean();var hostRecord=ReadRecord(r);var hostSavedCar=Idas3OnlineCar.Read(r,hostCar);bool hostBoost=r.ReadBoolean(),hostCollisions=r.ReadBoolean();
+                        bool hostMidnight=ReadMidnightRule(r);
                         Require(ackSerial<=localPlayerSerial,"Invalid player acknowledgement.");
+                        Require(rev!=revision||hostMidnight==MidnightModeEnabled,"Midnight Mode changed without a new room revision.");
                         if(nativeRace||HasCourseDraw){
                             Require(rev<=revision,"Race settings changed after the selection was locked.");break;
                         }
                         if(rev>=revision) {
                             acknowledgedLocalPlayerSerial=Math.Max(acknowledgedLocalPlayerSerial,ackSerial);
-                            bool changed=rev!=revision;revision=rev;RemoteSavedCar=hostSavedCar;remoteCar=hostCar;remoteRecord=hostRecord;RemoteChoice=hostChoice;BoostEnabled=hostBoost;CollisionsEnabled=hostCollisions;
+                            bool changed=rev!=revision;revision=rev;RemoteSavedCar=hostSavedCar;remoteCar=hostCar;remoteRecord=hostRecord;RemoteChoice=hostChoice;BoostEnabled=hostBoost;CollisionsEnabled=hostCollisions;MidnightModeEnabled=hostMidnight;
                             if(ackSerial==localPlayerSerial){
                                 Require(guestCar==LocalCar&&guestChoice.Equals(LocalChoice),"Acknowledged pick differs from your selection.");
                                 localReady=guestReady;remoteReady=hostReady;
@@ -690,6 +713,7 @@ namespace Idas3.Multiplayer
                         int winnerSlot=r.ReadInt32();var winningChoice=ReadChoice(r);
                         Require(!HasCourseDraw&&winnerSlot>=0&&winnerSlot<=1,"Invalid course selection result.");
                         Require(winningChoice.Equals(winnerSlot==0?RemoteChoice:LocalChoice),"Selected race does not match that driver's agreed course pick.");
+                        Require(ReadMidnightRule(r)==(winningChoice.Night&&MidnightModeEnabled),"Midnight Mode changed after the drivers readied.");
                         Require(m.Position==m.Length,"Unexpected extra race selection data.");
                         raceId=incomingRace;CourseWinnerSlot=winnerSlot;selectedChoice=winningChoice;
                         LoadRace();break;
@@ -867,7 +891,7 @@ namespace Idas3.Multiplayer
                 PollTransport();if(!CanStart)return;
                 raceId=Nonce();CourseWinnerSlot=ChooseCourseSlot();selectedChoice=CourseWinnerSlot==0?LocalChoice:RemoteChoice;
                 state="Loading";operationAt=Now;
-                Send(Packet.Load,w=>{w.Write(raceId);w.Write(revision);w.Write(CourseWinnerSlot);WriteChoice(w,selectedChoice);});
+                Send(Packet.Load,w=>{w.Write(raceId);w.Write(revision);w.Write(CourseWinnerSlot);WriteChoice(w,selectedChoice);if(peerSupportsMidnight)w.Write(RaceMidnightMode);});
                 if(!HandshakeComplete||!HasCourseDraw)return;
                 // Native loading initializes remoteLoaded. Only poll after it
                 // finishes, so a fast peer's Loaded reply cannot be rejected
@@ -1156,6 +1180,8 @@ namespace Idas3.Multiplayer
         {
             lobbyChat.Clear();
             matchAnnounced=false;ChallengerPending=false;
+            peerSupportsMidnight=false;
+            MidnightModeEnabled=false;
             HandshakeComplete=false;helloSent=false;remoteNonce=0;localReady=remoteReady=false;bestRtt=double.MaxValue;PingMilliseconds=-1;recentRtt.Clear();RecentRttMilliseconds=JitterMilliseconds=0;
             remoteLoaded=releaseAck=false;releaseAt=0;lastPing=0;
             localPresentationReady=loadedSent=false;

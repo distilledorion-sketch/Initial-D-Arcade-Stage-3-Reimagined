@@ -78,12 +78,21 @@ public static class Idas3TrackLightingChecks
         }finally{camera.targetTexture=oldTarget;RenderTexture.active=old;target.Release();UnityEngine.Object.DestroyImmediate(target);UnityEngine.Object.DestroyImmediate(image);}
     }
     static void Pair(Camera camera,string name,Idas3SceneRenderer renderer=null){
-        Shader.SetGlobalFloat("_IdasTrackLighting",0);if(renderer)renderer.HudOptions.trackLighting=0;
+        Shader.SetGlobalFloat("_IdasTrackLighting",0);
+        if(renderer){renderer.HudOptions.trackLighting=0;renderer.ApplyFrame();}
         var original=Shot(camera,name+"-original");
-        Shader.SetGlobalFloat("_IdasTrackLighting",1);if(renderer)renderer.HudOptions.trackLighting=1;
+        Shader.SetGlobalFloat("_IdasTrackLighting",1);
+        if(renderer){renderer.HudOptions.trackLighting=1;renderer.ApplyFrame();}
         var balanced=Shot(camera,name+"-balanced");
-        int changed=0;for(int i=0;i<original.Length;i++)if(!original[i].Equals(balanced[i]))changed++;
+        int changed=0;
+        long brightnessDelta=0;
+        for(int i=0;i<original.Length;i++){
+            var before=original[i];var after=balanced[i];
+            if(!before.Equals(after))changed++;
+            brightnessDelta+=(after.r-before.r)+(after.g-before.g)+(after.b-before.b);
+        }
         Check(changed>500,name+": lighting option did not affect rendered scenery");
+        Check(brightnessDelta>0,name+": normal Balanced scenery must retain the original exposure lift");
         Debug.Log(name+": "+changed+" pixels changed");
     }
     static void Imported(string name,string variant){
@@ -92,10 +101,11 @@ public static class Idas3TrackLightingChecks
         var scenery=new GameObject("Private imported course");var course=scenery.AddComponent<Idas8HakoneCourse>();course.enabled=false;
         string root=Path.GetFullPath(Path.Combine("RuntimeAssets",name,variant=="day_dry"?"":variant));
         Set(course,"host",host);Set(course,"view",camera);Set(course,"root",root);Set(course,"<LoadedCourse>k__BackingField",name);
-        Set(course,"data",JsonUtility.FromJson<Idas8HakoneCourse.Manifest>(File.ReadAllText(Path.Combine(root,"scene.json"))));
+        string manifest=File.ReadAllText(Path.Combine(root,"scene.json"));
+        Set(course,"data",JsonUtility.FromJson<Idas8HakoneCourse.Manifest>(manifest));
         var buffer=new ComputeBuffer(46,16);
         try{
-            Call(course,"LoadRoad");Call(course,"LoadScene");Call(course,"UpdateDirection");Call(course,"UpdateFoliageAntialiasing");
+            Call(course,"LoadRoad");Call(course,"LoadScene",manifest);Call(course,"UpdateDirection");Call(course,"UpdateFoliageAntialiasing");
             var roads=(Vector3[][])Get(course,"roads");int p=roads[0].Length/3;
             camera.transform.position=roads[0][p]+Vector3.up*1.5f;camera.transform.LookAt(roads[0][p+16]+Vector3.up*1.5f);
             Call(course,"UpdateLighting",(float)p);Call(course,"UpdateScenery",camera.transform.position);

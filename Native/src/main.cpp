@@ -3826,6 +3826,10 @@ struct App {
             const auto timeline=frontend.attractFrame()?frontend.attractFrame()-1:0;
             const auto& mesh=demoPresentation->mesh(frontend.demoData(),cursor,timeline);
             demoPresentation->bindLighting(renderer);
+            const auto& actor=frontend.demoData().actor(cursor.frame,0);
+            renderer.vehiclePosition={actor.f(0),actor.f(4),actor.f(8)};
+            const auto heading=forward(wrapAngle(actor.f(28)+pi));const float pitch=-actor.f(24);
+            renderer.vehicleForward=heading*std::cos(pitch)-Vec3{0,std::sin(pitch),0};
             return renderer.draw(mesh,eye,look,true,false,frontend.paint(renderer.width,renderer.height).data());
         }
         if(attract==12){
@@ -4040,7 +4044,7 @@ struct App {
             const auto& frame=endingReplay.playbackFrame(ending.timeline.totalFrame?ending.timeline.totalFrame-1:0);
             eye=endingCamera.eye();target=endingCamera.target();
             const auto background=catalogScenery?courseScene.backgroundAssembly(eye):NativeAssembly{{originalAkinaBackgroundInstance(eye)}};
-            mesh.originalCar(originalBackgroundModel,background,{},0,unsigned(originalCourseTextures.size()));
+            mesh.originalBackground(originalBackgroundModel,background,unsigned(originalCourseTextures.size()));
             const int period=int(course.points.size()-1);
             const int index=(frame.pathIndex%period+period)%period;
             const auto sourceIndex=std::size_t(course.reversed?period-1-index:index);
@@ -4087,8 +4091,12 @@ struct App {
             appendEndingHeadlights(mesh,frame);
             endingHeadlightGlare.append(mesh,frame,{unsigned(frontend.car),unsigned(loadedRivalCar)},rivalVisible,
                 endingCamera,endingHeadlightGlareTextureBase);
-            renderer.vehiclePosition=frame.cars[0].body;renderer.vehicleForward=forward(frame.cars[0].yaw);renderer.vehicleLights=frame.cars[0].lights;
+            const auto& player=frame.cars[0];
+            renderer.vehiclePosition=player.body;renderer.vehicleForward=forward(player.yaw)*std::cos(player.pitch)-Vec3{0,std::sin(player.pitch),0};renderer.vehicleLights=player.lights;
+            mesh.setRearBumper(playerCameraBounds.low.z,player.body,renderer.vehiclePosition,renderer.vehicleForward);
             renderer.opponentPosition=frame.cars[1].body;renderer.opponentForward=forward(frame.cars[1].yaw);renderer.opponentLights=frame.cars[1].visible&&frame.cars[1].lights;
+            if(night&&frame.cars[1].visible&&!frame.cars[1].lights)
+                mesh.unlitRivalDistance=length(frame.cars[1].body-frame.cars[0].body);
             if(catalogScenery)renderer.courseLampPositions.assign(courseScene.lampPositions().begin(),courseScene.lampPositions().end());
             renderer.courseFog=&raceFog;
             endingDrawLightSets=endingLightSets;
@@ -4766,13 +4774,14 @@ struct App {
                 rivalBodyAtFrame,rivalYawAtFrame,rivalAnglesAtFrame.pitch,rivalAnglesAtFrame.roll);
         }
         auto& mesh=raceMesh;mesh.vertices.clear();mesh.ranges.clear();mesh.vertices.reserve(140000);
+        mesh.unlitRivalDistance=0;
         static const bool copyCourseBaseline=std::getenv("IDAS3_COPY_COURSE_BASELINE")!=nullptr;
         mesh.borrowCachedGeometry=renderer.sceneCapture()!=nullptr&&!copyCourseBaseline;
         if(originalHandling)appendProjectedHeadlights(mesh);
         const auto courseRangeBegin=mesh.ranges.size();
         if(hasOriginalScenery){
             NativeAssembly background;if(catalogScenery)background=courseScene.backgroundAssembly(camera);else background.instances.push_back(originalAkinaBackgroundInstance(camera));
-            mesh.originalCar(originalBackgroundModel,background,{0,0,0},0,std::uint32_t(originalCourseTextures.size()));
+            mesh.originalBackground(originalBackgroundModel,background,std::uint32_t(originalCourseTextures.size()));
         }
         scenery(mesh,menu?trackStart:replayPlaybackActive&&replayCameraMode==4?course.project(camera).sample.distance:progress);
         if(courseCrows)mesh.originalCar(courseCrows->model,courseCrows->assembly(),{0,0,0},0,crowTextureBase);
@@ -4846,7 +4855,9 @@ struct App {
             // into ACar+80. The rival solver already produces this signal.
             const bool braking=replayPlaybackActive?rivalVehicle.brake>.05f:(renderedRivalActor()[92/4]&1)!=0;
             rivalPresentation.raceReflections(false);
-            const auto& assembly=rivalPresentation.pose(wheels,replayPlaybackActive?replayRivalLights:originalHandling?rivalProjectedHeadlight.enabled():night,braking);
+            const bool rivalLights=replayPlaybackActive?replayRivalLights:originalHandling?rivalProjectedHeadlight.enabled():night;
+            if(night&&!rivalLights)mesh.unlitRivalDistance=length(body-bodyPosition);
+            const auto& assembly=rivalPresentation.pose(wheels,rivalLights,braking);
             const auto rivalRangeBegin=mesh.ranges.size();
             mesh.originalCar(rivalModel,assembly,body,yaw,pitch,roll,base,rivalPresentation.illuminatedChunks(),true);
             mesh.originalCar(rivalPlate.model,(multiplayer.active||(replayPlaybackActive&&loadedRivalEnemy==-2))?rivalPresentation.profilePlateAssembly():rivalPlate.assembly(),body,yaw,pitch,roll,base+std::uint32_t(rivalTextures.size()),{},true);
@@ -5017,6 +5028,7 @@ struct App {
         }
         renderer.vehiclePosition=drawCar.position;const auto carForward=forward(drawCar.yaw);
         renderer.vehicleForward={carForward.x*std::cos(drawPitch),-std::sin(drawPitch),carForward.z*std::cos(drawPitch)};
+        mesh.setRearBumper(playerCameraBounds.low.z,bodyPosition,renderer.vehiclePosition,renderer.vehicleForward);
         renderer.opponentLights=night&&rivalVisible;
         //Source projected geometry now supplies race headlights. Preserve
         //native vehicle/street lighting only for the development/attract path.

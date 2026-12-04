@@ -52,7 +52,7 @@ void UnitySceneCapture::capture(const Renderer& r,const Mesh& mesh,Vec3 eye,Vec3
         if(validateRanges&&s.count&&std::memcmp(vertices_.data()+first,source,size_t(s.count)*sizeof(Vertex)))
             throw std::runtime_error("Cached scene range differs from source geometry");
         Idas3SceneRange range{first,s.count,s.texture,s.tsp,s.pcw,s.isp,s.gmp,
-            unsigned(s.original)|(unsigned(s.emissive)<<1)|(unsigned(s.billboard)<<2)|(unsigned(bool(s.originalLightDirection))<<3)|(unsigned(s.courseGeometry)<<4)|(unsigned(s.sourceFaceCulling)<<5),
+            unsigned(s.original)|(unsigned(s.emissive)<<1)|(unsigned(s.billboard)<<2)|(unsigned(bool(s.originalLightDirection))<<3)|(unsigned(s.courseGeometry)<<4)|(unsigned(s.sourceFaceCulling)<<5)|(unsigned(s.courseBackground)<<6),
             s.gloss,s.carLighting?s.carLighting+1:s.courseLighting?1u:0u,s.viewMask,i,{}};
         if(s.originalLightDirection)std::copy(s.originalLightDirection->begin(),s.originalLightDirection->end(),range.lightDirection);
         ranges_[i]=range;
@@ -108,8 +108,8 @@ void UnitySceneCapture::capture(const Renderer& r,const Mesh& mesh,Vec3 eye,Vec3
         set(4,e.x,e.y,e.z,1);set(5,sky.r,sky.g,sky.b,night?1.f:0.f);
         set(6,r.vehiclePosition.x,r.vehiclePosition.y+.6f,r.vehiclePosition.z,float(r.vehicleLights));
         set(7,r.vehicleForward.x,r.vehicleForward.y,r.vehicleForward.z,float(night&&r.supplementalCourseLampLighting));
-        set(8,right.x,right.y,right.z,0);set(9,up.x,up.y,up.z,0);
-        set(12,r.opponentPosition.x,r.opponentPosition.y+.6f,r.opponentPosition.z,float(r.opponentLights));set(13,r.opponentForward.x,r.opponentForward.y,r.opponentForward.z,0);
+        set(8,right.x,right.y,right.z,0);set(9,up.x,up.y,up.z,mesh.rearBumperDistance);
+        set(12,r.opponentPosition.x,r.opponentPosition.y+.6f,r.opponentPosition.z,float(r.opponentLights));set(13,r.opponentForward.x,r.opponentForward.y,r.opponentForward.z,mesh.unlitRivalDistance);
         if(showroom){const auto& p=showroom->parameters;set(10,p.directionToLight.x,p.directionToLight.y,p.directionToLight.z,1);set(11,p.ambientBase,p.diffuseSpecularFactor,0,0);set(22,p.color.x,p.color.y,p.color.z,1);}
         if(night&&!showroom&&r.courseLampLighting){
             std::array<std::pair<float,Vec3>,8> nearest;for(auto& n:nearest)n.first=std::numeric_limits<float>::max();

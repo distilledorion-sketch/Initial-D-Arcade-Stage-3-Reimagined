@@ -595,6 +595,8 @@ YOUR COURSE PICK	あなたのコース選択	您的赛道选择
 DIRECTION	方向	方向
 SURFACE	路面	路面
 TIME	時間帯	时段
+MIDNIGHT MODE	深夜モード	深夜模式
+MIDNIGHT	深夜	深夜
 BOOST	ブースト	追赶加速
 CAR COLLISIONS	車同士の接触	车辆碰撞
 UPHILL	上り	上坡
