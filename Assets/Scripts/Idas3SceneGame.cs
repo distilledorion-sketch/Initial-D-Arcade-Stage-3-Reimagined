@@ -663,7 +663,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
             throw new InvalidOperationException("Could not apply minimap zoom. " + Idas3Native.Error());
         if (Idas3Native.Idas3SceneSetMapSize(values.minimapSize) != 1)
             throw new InvalidOperationException("Could not apply minimap size. " + Idas3Native.Error());
-        if (Idas3Native.Idas3SceneSetLightsOffAdvantage(values.hideLightsOffAdvantage?1:0) != 1)
+        if (Idas3Native.Idas3SceneSetLightsOffAdvantage(1) != 1)
             throw new InvalidOperationException(Idas3Native.Error());
         if(scene!=null)scene.HudOptions=values.Clone();
         if(timeAttackGhost!=null)timeAttackGhost.ShowGhost=values.timeAttackGhost;

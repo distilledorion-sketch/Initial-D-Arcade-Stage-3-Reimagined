@@ -283,9 +283,14 @@ P mainVS(V v){UNITY_SETUP_INSTANCE_ID(v);P o;o.treeFace=v.treeFace.x;o.sponsorAx
   o.world=v.n+cameraRight.xyz*v.p.x+cameraUp.xyz*v.p.y+facing*localZ;
   o.p=mul(float4(o.world,1),viewProjection);
   o.n=cameraRight.xyz*localNormal.x+cameraUp.xyz*localNormal.y+facing*localNormal.z;}
+ // Fixed headlamp lenses and marker lenses can use the arcade's unlit
+ // material bit even in the lights-off assembly. In Midnight let those
+ // surfaces reflect the rival's actual race lights, just like its body.
+ // F(13).w is positive only for a rival whose headlights are off.
+ bool receivesLight=(gmp&512)==0||(_LightScope==3&&cameraRight.w>0&&opponentDirection.w>0&&emissive==0);
  bool courseLit=idasSourceLightEnabled&&courseLightRange!=0&&showroomLight.w==0&&original!=0;
  if(courseLit){
-  if((gmp&512)==0)courseColors(o.c,o.offsetColor,mul(float4(o.world,1),sourceLightView).xyz,mul(float4(o.n,0),sourceLightView).xyz,glossCoefficient,_LightScope==1?idasUnlitFalloff(o.world):1);
+  if(receivesLight)courseColors(o.c,o.offsetColor,mul(float4(o.world,1),sourceLightView).xyz,mul(float4(o.n,0),sourceLightView).xyz,glossCoefficient,_LightScope==1?idasUnlitFalloff(o.world):1);
   // ELAN adds untextured offset RGBA before pixel alpha selection.
   if((pcw&8)==0){o.c+=o.offsetColor;o.offsetColor=0;}
  }
@@ -304,7 +309,7 @@ P mainVS(V v){UNITY_SETUP_INSTANCE_ID(v);P o;o.treeFace=v.treeFace.x;o.sponsorAx
  }
  // Only imported courses supplement the car's retained D3 source light
  // array. Lamp data and the enable bit reset when leaving the course.
- if(lampDirection.w>0&&atmosphere.w>0&&_LightScope>=2&&original!=0&&emissive==0&&(gmp&512)==0){
+ if(lampDirection.w>0&&atmosphere.w>0&&_LightScope>=2&&original!=0&&emissive==0&&receivesLight){
   float3 n=o.n*rsqrt(max(dot(o.n,o.n),1e-10));
   o.c.rgb=saturate(o.c.rgb+v.c.rgb*idasCourseLampLight(o.world,n));
  }

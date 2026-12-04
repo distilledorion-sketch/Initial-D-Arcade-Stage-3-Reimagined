@@ -184,7 +184,7 @@ public sealed partial class Idas3ReplayViewer : MonoBehaviour
                 if(Idas3Native.Idas3SceneSetMapDisplay(audioOptions.minimapDisplay)!=1)throw new InvalidOperationException(Idas3Native.Error());
                 if(Idas3Native.Idas3SceneSetMapZoom(audioOptions.minimapZoom)!=1)throw new InvalidOperationException(Idas3Native.Error());
                 if(Idas3Native.Idas3SceneSetMapSize(audioOptions.minimapSize)!=1)throw new InvalidOperationException(Idas3Native.Error());
-                if(Idas3Native.Idas3SceneSetLightsOffAdvantage(audioOptions.hideLightsOffAdvantage?1:0)!=1)throw new InvalidOperationException(Idas3Native.Error());
+                if(Idas3Native.Idas3SceneSetLightsOffAdvantage(1)!=1)throw new InvalidOperationException(Idas3Native.Error());
                 audioOutput=gameObject.AddComponent<Idas3UnityAudio>();audioOutput.Initialize();
                 new Idas3UserTracks().Discover();
                 new Idas3RankedMaps().Discover(false);

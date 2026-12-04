@@ -212,7 +212,7 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
     private bool Modal=>bindingChoice||pending!=Command.None||options.DisplayConfirmationPending||(bindings!=null&&bindings.IsCapturing);
     private int BindingFirstSelection=>controllerDevices!=null?2:1;
     private bool DeviceRowSelected=>controllerDevices!=null&&selection==1;
-    private int Rows=>hudSizesOpen?HudSizeGroups.Length:tab==8?1:tab==7?6:tab==6?4:tab==5?4:tab==0?6:tab==4?9:tab==2?7:tab==1?11:bindings!=null?Idas3ControlBindings.ActionCount+BindingFirstSelection-1:0;
+    private int Rows=>hudSizesOpen?HudSizeGroups.Length:tab==8?1:tab==7?6:tab==6?4:tab==5?3:tab==0?6:tab==4?9:tab==2?7:tab==1?11:bindings!=null?Idas3ControlBindings.ActionCount+BindingFirstSelection-1:0;
     private static int Wrap(int value,int count)=>(value%count+count)%count;
     private void Update(){
         double now=Time.realtimeSinceStartupAsDouble;options?.Tick(now);
@@ -339,7 +339,6 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
         }else if(tab==5){
             if(row==0)v.communityTimes=!v.communityTimes;
             if(row==2)v.discordPresence=!v.discordPresence;
-            if(row==3)v.hideLightsOffAdvantage=!v.hideLightsOffAdvantage;
         }else if(tab==4){
             if(row==0)v.controllerResponse=Wrap(v.controllerResponse+direction,ControllerResponses.Length);
             if(row==1)v.SteeringDeadzone=Mathf.Clamp(Mathf.Round(v.SteeringDeadzone*100)+direction,0,30)/100f;
@@ -543,8 +542,7 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
             ChoiceRow(0,"COMMUNITY TIMES",v.communityTimes?"ON":"OFF");
             if(Button(new Rect(282,256,692,39),UseLocalRankings?"LOCAL LEADERBOARD":"VIEW LEADERBOARDS",selection==2)){selection=2;OpenRankings();}
             ChoiceRow(2,"DISCORD RICH PRESENCE",v.discordPresence?"ON":"OFF");
-            ChoiceRow(3,"LIGHTS-OFF ADVANTAGE",v.hideLightsOffAdvantage?"HIDDEN":"VISIBLE");
-            Text(new Rect(288,436,681,48),selection==4?"Hide the numerical gap when the opponent's headlights are off in night Online/LAN battles. Day races are unaffected.":selection==3?"Shows your game activity in the Discord desktop app.":UseLocalRankings?"Local rankings include Time Attack results from every save slot on this installation.":"Community Times shares race times only. Replays stay on this computer. Turning sharing off stops new submissions; posted times remain.",wrapped);
+            Text(new Rect(288,436,681,48),selection==3?"Shows your game activity in the Discord desktop app.":UseLocalRankings?"Local rankings include Time Attack results from every save slot on this installation.":"Community Times shares race times only. Replays stay on this computer. Turning sharing off stops new submissions; posted times remain.",wrapped);
             Text(new Rect(288,490,681,45),CommunityStatus,wrapped);
         }else if(tab==6){
             if(Button(new Rect(282,197,692,39),"OPEN REPLAY LIBRARY",selection==1))queued=Command.Replays;

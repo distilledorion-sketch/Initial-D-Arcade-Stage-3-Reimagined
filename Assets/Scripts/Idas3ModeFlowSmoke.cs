@@ -1019,6 +1019,17 @@ public sealed partial class Idas3ModeFlowSmoke : MonoBehaviour {
             yield return Capture("replays-options");
             menu.SetOpen(false);Finish(true,null);yield break;
         }
+        if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-online-hud-policy-check")>=0){
+            yield return Frames(3);frozen=true;
+            var menu=host.PauseMenu;menu.OpenAttractOptions();menu.SelectTab(5);menu.Navigate(1);Check(menu.DiagnosticSelection==2,"Controller reaches rankings");
+            menu.Navigate(1);Check(menu.DiagnosticSelection==3&&menu.OptionRows==3,"Discord presence is the final Online option");
+            menu.Navigate(1);Check(menu.DiagnosticSelection==4,"Controller reaches Reset after Online options");
+            menu.Navigate(1);menu.Navigate(1);Check(menu.DiagnosticSelection==6,"Controller reaches Back");
+            Idas3ControllerMenuChecks.CheckLegacyLightsOffOptions(Path.Combine(root,"legacy-online-options"));
+            menu.SetOpen(false);
+            Check(Idas3SceneModeFlowFixture(-17)==1,"Night battle headlight state and HUD follow both drivers");
+            Finish(true,null);yield break;
+        }
         if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-replay-policy-check")>=0){
             yield return Frames(3);frozen=true;
             var fresh=new Idas3CommunityTimes.Run{id=Guid.NewGuid().ToString(),ruleset=Idas3CommunityTimes.Ruleset,build=Application.version,epoch=2,replayVersion=2,condition=0,weather=0,car=0,ticks6000=120000,nameGlyphs=new[]{181,166,180,181,220},splits=new[]{40000,80000,120000,0}};
@@ -1052,9 +1063,7 @@ public sealed partial class Idas3ModeFlowSmoke : MonoBehaviour {
             Check(client.PendingCount==1,"Faster old-release time is discarded without blocking the current-release queue");
             string saved=File.ReadAllText(Path.Combine(community,"pending.json"));Check(saved.Contains(fresh.id)&&!saved.Contains(old.id)&&!saved.Contains(imported.id)&&!saved.Contains(previousBuild.id)&&!saved.Contains(futureBuild.id),"Queue migration keeps only the exact-release run");
             Check(!File.Exists(Path.Combine(community,fresh.id+".idr")),"Obsolete replay cache removed while its eligible queued time is preserved");
-            var menu=host.PauseMenu;menu.OpenAttractOptions();menu.SelectTab(5);menu.Navigate(1);Check(menu.DiagnosticSelection==2,"Controller reaches rankings");
-            menu.Navigate(1);Check(menu.DiagnosticSelection==3,"Controller reaches Discord presence");menu.Navigate(1);Check(menu.DiagnosticSelection==4,"Controller reaches lights-off advantage");menu.Navigate(1);Check(menu.DiagnosticSelection==5,"Controller reaches Reset after Online options");menu.Navigate(1);menu.Navigate(1);Check(menu.DiagnosticSelection==7,"Controller reaches Back without an import row");
-            menu.SetOpen(false);Finish(true,null);yield break;
+            Finish(true,null);yield break;
         }
         if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-replay-local-check")>=0){
             yield return Frames(3);frozen=true;

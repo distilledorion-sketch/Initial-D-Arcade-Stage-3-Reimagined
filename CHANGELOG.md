@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.95-community-replays.68 - December 4, 2026
+
+- Fixed headlight lenses that stayed bright in the rearview mirror after an opponent switched their lights off in Midnight Mode. Nearby streetlights can still illuminate the car.
+- In Online and LAN night races, switching off your headlights hides both your minimap dot and the numerical gap from your opponent. Both return when you turn your lights back on. This also applies to online race replays.
+- Removed **Lights-Off Advantage** from Online options. The night-race rule applies to existing saves, including those previously set to **Visible**.
+
 ## 0.3.95-community-replays.67 - December 3, 2026
 
 - Added **Midnight Mode** to Online Battle. The host can switch it on for both drivers in the lobby. Unlit sections are darker, and a rival with their headlights off is harder to see. Changing the setting clears both drivers' Ready status.
