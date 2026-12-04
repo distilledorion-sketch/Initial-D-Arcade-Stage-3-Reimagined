@@ -25,9 +25,6 @@ function Choose-Original([string]$title, [string]$filter, [string]$directory) {
 }
 function Import-DiscSecurity([switch]$IfAvailable) {
     $locations = @('--source-disc', $original)
-    if ($previous -and [IO.Path]::IsPathRooted($previous) -and $previous -ne $original) {
-        $locations += @('--source-disc', $previous)
-    }
     $found = Invoke-SetupTool $portable (@('find-security', '--region', $region) + $locations) 'Could not check the existing arcade security files.' @(0,3) -ReturnCode
     if ($found -eq 0) { return }
     if ($IfAvailable) { return }
@@ -232,12 +229,8 @@ try {
     }
     $original = $disc
     if (!(Test-Path -LiteralPath $disc -PathType Leaf)) {
-        if ($previous -and [IO.Path]::IsPathRooted($previous) -and (Test-Path -LiteralPath $previous -PathType Leaf)) {
-            $original = $previous
-        } else {
-            $original = Choose-Original 'Select your English or Japanese Rev C Arcade Stage 3 disc' 'Arcade Stage 3 disc image (*.chd)|*.chd' ''
-            if (!$original) { throw 'Setup needs the original Arcade Stage 3 disc. Launch again to continue.' }
-        }
+        $original = Choose-Original 'Select your English or Japanese Rev C Arcade Stage 3 disc' 'Arcade Stage 3 disc image (*.chd)|*.chd' ''
+        if (!$original) { throw 'Setup needs the original Arcade Stage 3 disc. Launch again to continue.' }
         $region = Invoke-SetupTool $portable @('disc-region', '--chd', $original) 'Could not identify the original disc.' -ReadValue
         if ($ready -and $baseRegion -and $region -ne $baseRegion) {
             throw "This installation is using $baseRegion. Select its disc to resume, or change ROM Language in Options."
@@ -269,17 +262,7 @@ try {
         }
         Invoke-SetupTool $setup @('--activate', '--chd', $disc, '--security', $pic, '--output', $cache) 'Could not prepare the installed game files.'
     }
-    if (!(Test-Path -LiteralPath (Join-Path $userData 'migration-v1.json'))) {
-        $other = Get-Process -Name InitialDUnity,'Initial D Arcade Stage 3 Reimagined' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path -Parent $_.Path) -ne $root -and !(Test-Path -LiteralPath (Join-Path (Split-Path -Parent $_.Path) 'UserData\migration-v1.json')) }
-        if ($other) { throw 'Close the other running copy of Initial D before moving the previous saves.' }
-        Invoke-SetupTool $portable @('migrate') 'Previous files could not all be moved. Close other copies of the game and retry in a writable folder.'
-    }
-    if (!$silentTest -or $RecoverySource -or $KeepCurrentSaves) {
-        Invoke-PlayerRecovery -Source $RecoverySource -Keep:$KeepCurrentSaves
-    }
-    if (!(Test-Path -LiteralPath (Join-Path $userData 'disc-upgrade-v1.json')) -or (Test-Path -LiteralPath (Join-Path $userData '.disc-cache-upgrade'))) {
-        Invoke-SetupTool $portable @('finish') 'Could not finish migrating the previous installation. Close other copies and try again.'
-    }
+    if ($RecoverySource) { Invoke-PlayerRecovery -Manual -Source $RecoverySource }
     if (!$InstallOnly) {
         $playing = [IO.File]::Open($regionLock, 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
     }

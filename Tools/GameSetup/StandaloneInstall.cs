@@ -66,6 +66,9 @@ internal static class StandaloneInstall
                 if (identity.Length != 2 || identity[0] != "Chris" ||
                     (identity[1] != "Initial D Unity" && identity[1] != "Initial D Arcade Stage 3 Reimagined"))
                     throw new IOException("Choose the existing Initial D game folder.");
+                string assets = Path.Combine(root, @"InitialDUnity_Data\StreamingAssets\IDAS3");
+                if (Directory.Exists(Path.Combine(assets, "data")) && !File.Exists(Path.Combine(assets, "disc-receipt.json")))
+                    throw new IOException("This game predates disc setup or has an incomplete cache. Install into a new folder and use Recover Saves and Settings to select the previous game.");
                 logFolder = Path.Combine(root, @"UserData\Logs");
             } else if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
                 throw new IOException("Choose your existing game folder or an empty folder.");
@@ -102,15 +105,14 @@ internal static class StandaloneInstall
             logFolder = Path.Combine(root, @"UserData\Logs");
             stage = "Preparing disc assets and player data";
             Console.WriteLine("Preparing the disc assets and portable player data...");
-            string script = Path.Combine(root, @"InitialDUnity_Data\GameSetup\Play.ps1");
-            string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+            string launcher = Path.Combine(root, "InitialDUnity.exe");
             string notice = Path.Combine(logFolder, "Launcher-error.txt");
             DateTime previousNotice = File.GetLastWriteTimeUtc(notice);
-            int setupCode = Run(shell, "-NoProfile -STA -ExecutionPolicy Bypass -File \"" + script + "\" -InstallOnly", root);
+            int setupCode = Run(launcher, "--setup-only", root);
             if (setupCode != 0) {
                 if (File.Exists(notice) && File.GetLastWriteTimeUtc(notice) != previousNotice)
                     return ShowFailure(File.ReadAllText(notice), args.Length == 0);
-                throw new IOException("Play.ps1 exited with code " + setupCode + ".");
+                throw new IOException("Game setup exited with code " + setupCode + ".");
             }
             Console.WriteLine("Installed. Open Initial D Arcade Stage 3 Reimagined.exe to play.");
             if (args.Length == 0) MessageBox.Show("Installation complete. Open Initial D Arcade Stage 3 Reimagined.exe to play.", "Initial D");

@@ -22,6 +22,21 @@ TOOLS = {"chdman.exe", "idas3_game_file_setup.exe", "fsca-table.h"}
 PLAYER_CONTENT = {"D3D12", "InitialDUnity_Data", "MonoBleedingEdge", "dstorage.dll",
                   "dstoragecore.dll", "InitialDUnity.exe", "UnityPlayer.dll", "UnityCrashHandler64.exe"}
 
+def write_update_helper(archive, player):
+    helper = ROOT / "Assets/Resources/UpdateInstaller.exe.bytes"
+    expected = digest(helper)
+    reference = (ROOT / "Assets/Scripts/Idas3Updates.cs").read_text(encoding="utf-8-sig")
+    if f'UpdateHelperSha256 = "{expected}"' not in reference:
+        raise ValueError("The updater reference and the compiled Windows helper do not match.")
+    name = f"InitialDUnity_Data/Updater/{expected}/UpdateInstaller.exe"
+    staged = player / name
+    if staged.exists():
+        if digest(staged) != expected:
+            raise ValueError("The Windows player's update helper failed verification.")
+    else:
+        archive.write(helper, name)
+
+
 def write_japanese_base(archive, prefix, library, program, english_program, previous_layouts):
     sys.path.insert(0, str(ROOT / "Native/tools"))
     from arcade_program import JAPANESE_SHA256
@@ -93,6 +108,7 @@ def package(args):
             launcher = Path(work) / LAUNCHER_NAME
             build_launcher(launcher)
             z.write(launcher, "InitialDUnity.exe")  # Path accepted by already-released updaters.
+        write_update_helper(z, args.player)
         for p in sorted(args.player.rglob("*")):
             if p == bridge:
                 continue
@@ -154,10 +170,8 @@ def package(args):
         for p in sorted((ROOT / "Assets/Resources/Fonts").glob("*.txt")):
             z.write(p, "setup/licenses/" + p.name)
         z.write(HERE / "READ ME.txt", "READ ME.txt")
-        for name, flag in (("Play Reimagined.cmd", ""), ("Verify Game Files.cmd", " -Verify")):
-            contents = '@echo off\r\npowershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0setup\\Play.ps1"' + flag + '\r\nif errorlevel 1 (pause & exit /b 1)\r\n'
-            if flag:
-                contents += "pause\r\n"
+        for name, flag in (("Play Reimagined.cmd", ""), ("Verify Game Files.cmd", " --verify")):
+            contents = '@echo off\r\n"%~dp0InitialDUnity.exe"' + flag + ' %*\r\n'
             z.writestr(name, contents)
     with zipfile.ZipFile(partial) as z:
         paths = z.namelist()

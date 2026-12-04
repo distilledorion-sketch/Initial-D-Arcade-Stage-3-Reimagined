@@ -65,14 +65,6 @@ def candidates(root, windows):
     current = summary(dest)
     found = []
     sources = [windows, dest / WINDOWS_COPY]
-    for sibling in root.parent.iterdir():
-        if sibling == root:
-            continue
-        try:
-            if (sibling / "InitialDUnity_Data/app.info").is_file():
-                sources.append(game_data(sibling))
-        except (OSError, ValueError):
-            continue
     for source in dict.fromkeys(sources):
         if source == dest or not source.is_dir():
             continue
@@ -92,27 +84,29 @@ def candidates(root, windows):
 
 def entries(data, hud=None):
     # Each occupied slot is one unit: a different card must never inherit its cars.
+    legacy_only = not plain(data / ROOTS[0]).is_dir()
     for base in ROOTS:
+        destination = ROOTS[0] if legacy_only else base
         root = plain(data / base)
         for i in range(1, 6):
             slot = root / "saves" / f"slot_{i}"
             if plain(slot / "save.txt").is_file():
-                yield Path("UserData", base, "saves", slot.name), slot
+                yield Path("UserData", destination, "saves", slot.name), slot
         for name in ("driver_profiles_v1", "online_records_v1", "saves/.no-legacy-import"):
             f = plain(root / name)
             if f.exists():
-                yield Path("UserData", base, name), f
+                yield Path("UserData", destination, name), f
         for name in SETTINGS + HISTORY:
             for suffix in ("", ".previous", ".bak"):
                 f = plain(root / (name + suffix))
                 if f.is_file():
-                    yield Path("UserData", base, f.name), f
+                    yield Path("UserData", destination, f.name), f
         for folder in ("replays", "ghosts"):
             directory = plain(root / folder)
             if directory.is_dir():
                 for f in directory.rglob("*"):
                     if plain(f).is_file() and f.suffix.lower() in (".idreplay", ".idghost", ".csv", ".json"):
-                        yield Path("UserData", base, folder) / f.relative_to(directory), f
+                        yield Path("UserData", destination, folder) / f.relative_to(directory), f
     if hud and plain(hud).is_dir():
         for f in hud.rglob("*"):
             if plain(f).is_file() and f.suffix.lower() in (".png", ".json"):
@@ -228,7 +222,7 @@ def run(args, root, windows):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("check", "copy", "appearance", "done"))
+    parser.add_argument("action", choices=("check", "copy", "appearance", "done", "resume"))
     parser.add_argument("--source", type=Path)
     args = parser.parse_args()
     if args.action == "copy" and args.source is None:

@@ -282,8 +282,7 @@ public sealed class Idas3Updates : MonoBehaviour
         // Check access before downloading. Never request elevation or alter ACLs.
         string probe=Path.Combine(root,".update-write-check-"+Guid.NewGuid().ToString("N"));
         using(var stream=new FileStream(Idas3UpdatePaths.FileSystemPath(probe),FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose)){}
-        var helperAsset=Resources.Load<TextAsset>("UpdateInstaller.exe");
-        if(helperAsset==null)throw new IOException("The bundled update installer is missing.");
+        string helper=InstalledHelper();
         State=CheckState.Preparing;Message="Preparing update…";
         StartCacheCleanup();
         while(!cacheCleanup.IsCompleted)yield return null;
@@ -339,8 +338,6 @@ public sealed class Idas3Updates : MonoBehaviour
             sessionWorker=contentCheck;while(!contentCheck.IsCompleted)yield return null;
             if(!contentCheck.GetAwaiter().GetResult())throw new IOException("Course download verification failed. Nothing was installed.");
         }
-        string helper=Path.Combine(session,"install.exe");
-        File.WriteAllBytes(Idas3UpdatePaths.FileSystemPath(helper),helperAsset.bytes);
         int parentId;long parentTime;
         // The engine stays alive until the installer signals ready, even if its launcher has exited.
         using(var current=System.Diagnostics.Process.GetCurrentProcess()){parentId=current.Id;parentTime=current.StartTime.ToUniversalTime().ToFileTimeUtc();}
@@ -399,6 +396,15 @@ public sealed class Idas3Updates : MonoBehaviour
         internal InstallerLaunchException(Exception cause):base("Windows could not start the update installer. Your current game has not been changed.",cause){
             NativeCode=cause is System.ComponentModel.Win32Exception win32?win32.NativeErrorCode:0;
         }
+    }
+    public const string UpdateHelperSha256 = "e2c9cf8455eed78f7681f81d91dd90419b4758c25413483bf9c996b55e8985a8";
+    internal static string InstalledHelper(){
+        const string hash=UpdateHelperSha256;
+        string path=Path.Combine(Application.dataPath,"Updater",hash,"UpdateInstaller.exe");
+        Idas3UpdateStaging.NoLinks(path);
+        if(!File.Exists(Idas3UpdatePaths.FileSystemPath(path))||Idas3UpdateStaging.Hash(path)!=hash)
+            throw new IOException("The installed update helper is missing or failed verification. Use the standalone installer from the official release.");
+        return path;
     }
     internal static System.Diagnostics.Process StartInstaller(string helper,string plan,string session){
         // Keep the same non-elevated native launch. A blocked executable must

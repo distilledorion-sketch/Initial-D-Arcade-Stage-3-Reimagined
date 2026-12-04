@@ -273,8 +273,8 @@ public sealed class Idas3AttractOptionsSmoke : MonoBehaviour
         var preparation=System.Threading.Tasks.Task.Run(()=>Idas3UpdateStaging.Prepare(game,session,archive,Idas3UpdateStaging.Hash(archive),false,"1.0.0","1.0.1",0,0,json=>JsonUtility.FromJson<Idas3UpdateStaging.Patch>(json)));
         while(!preparation.IsCompleted)yield return null;
         string plan=preparation.GetAwaiter().GetResult();
-        var asset=Resources.Load<TextAsset>("UpdateInstaller.exe");Check(asset!=null,"Native installer bundled in player");
-        string helper=Path.Combine(session,"install.exe");File.WriteAllBytes(helper,asset.bytes);
+        string helper=Idas3Updates.InstalledHelper();
+        Check(File.Exists(helper),"Installed update helper passed verification");
         var start=new System.Diagnostics.ProcessStartInfo(helper){Arguments="\""+plan+"\" --test",UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=session};
         using(var process=System.Diagnostics.Process.Start(start)){
             yield return Until(()=>process.HasExited,20,"Bundled native installer did not finish");

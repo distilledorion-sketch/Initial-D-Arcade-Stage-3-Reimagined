@@ -218,30 +218,6 @@ public sealed class Idas3SceneGame : MonoBehaviour
             if (Idas3StutterTrace.Requested)
                 gameObject.AddComponent<Idas3StutterTrace>().Initialize(this, Path.Combine(diagnosticMode ? saves : PlayerStorage.persistentDataPath, "Diagnostics"));
             MatchOutputResolution();
-            if (!diagnostic && !Directory.Exists(saves))
-            {
-                string prior = Path.Combine(PlayerStorage.persistentDataPath, "userdata");
-                if (Directory.Exists(prior))
-                {
-                    string staging = saves + ".import-" + Guid.NewGuid().ToString("N");
-                    string parent = Path.GetFullPath(PlayerStorage.persistentDataPath);
-                    if (Path.GetDirectoryName(Path.GetFullPath(saves)) != parent || Path.GetDirectoryName(Path.GetFullPath(staging)) != parent)
-                        throw new IOException("Save import must stay inside the Unity save directory.");
-                    Directory.CreateDirectory(staging);
-                    foreach (string file in Directory.EnumerateFiles(prior, "*", SearchOption.AllDirectories))
-                    {
-                        string target = Path.Combine(staging, file.Substring(prior.Length + 1));
-                        Directory.CreateDirectory(Path.GetDirectoryName(target));
-                        File.Copy(file, target, false);
-                        using (var hash = System.Security.Cryptography.SHA256.Create())
-                        using (var original = File.OpenRead(file))
-                        using (var copied = File.OpenRead(target))
-                            if (Convert.ToBase64String(hash.ComputeHash(original)) != Convert.ToBase64String(hash.ComputeHash(copied)))
-                                throw new IOException("Save import verification failed: " + file);
-                    }
-                    Directory.Move(staging,saves);
-                }
-            }
             Directory.CreateDirectory(saves);
             // Complete durable online results before native initialization can
             // load stale tuning profiles or offline play can modify them.

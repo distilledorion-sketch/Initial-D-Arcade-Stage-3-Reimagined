@@ -64,7 +64,7 @@ def main():
     child = args.child.resolve(strict=True)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
-    report = dict(passed=False, scope='Same managed assembly in isolated diagnostic scene, real Unity downloader and embedded helper; not public-release or Internet acceptance.', tests=[])
+    report = dict(passed=False, scope='Same managed assembly in isolated diagnostic scene, real Unity downloader and installed helper; not public-release or Internet acceptance.', tests=[])
     save(output / 'report.json', report)
     try:
         inventory = verify.candidate_inventory(evidence / 'player')
@@ -174,12 +174,13 @@ def main():
                     completed = [path for path in sessions if (path / 'result.json').exists()]
                     assert len(completed) == 1, completed
                     session = completed[0]
-                    assert sha(session / 'install.exe') == helper_sha
+                    assert not (session / 'install.exe').exists()
+                    assert sha(diagnostic / 'InitialDUnity_Data/Updater' / helper_sha / 'UpdateInstaller.exe') == helper_sha
                     status = json.loads((session / 'result.json').read_text())
                     assert status['passed'] and status['cleanupSafe'] and not status['rollbackNeeded']
                     for payload in ('stage', 'backup', 'game.zip', 'content.zip'):
                         assert not (session / payload).exists(), payload
-                    entry.update(installedHashesVerified=True, restarted=True, embeddedHelperVerified=True, payloadsCleaned=True)
+                    entry.update(installedHashesVerified=True, restarted=True, installedHelperVerified=True, payloadsCleaned=True)
                 else:
                     assert process.returncode != 0 and not flow['reachedShutdown']
                     failure = 'course download interrupted' if name == 'interrupted-content' else 'verification failed'

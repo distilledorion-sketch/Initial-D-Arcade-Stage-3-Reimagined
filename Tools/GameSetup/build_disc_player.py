@@ -42,7 +42,7 @@ def prepare(work, plugin):
             continue
         authored = file.suffix in (".shader", ".cginc") or (
             file.parent.name == "Fonts" and file.suffix in (".otf", ".txt")
-        ) or file.name in ("CustomMenus.txt", "RankedMaps.txt", "Idas3EosOnline.json", "UpdateInstaller.exe.bytes")
+        ) or file.name in ("CustomMenus.txt", "RankedMaps.txt", "Idas3EosOnline.json")
         # These separately shipped customization catalogs are not on the Stage 3 disc.
         # Keep their Unity importer metadata so the serialized style IDs, rigs and art resolve.
         custom_hud = file.relative_to(resources).parts[0] in ("ArcadeHud", "ArcadeOrnaments") and file.suffix in (

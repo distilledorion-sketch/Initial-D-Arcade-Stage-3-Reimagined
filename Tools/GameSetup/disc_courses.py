@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from disc_extras import digest, map_packs, maps_folder, member
+from disc_extras import digest, maps_folder, member
 
 PACK_DIR = "course-packs"
 CHUNK = 1024 * 1024
@@ -31,33 +31,6 @@ def prepare_maps(streaming, files):
     maps = maps_folder(streaming)
     for folder in (maps, maps.parent / "Cars", maps.parent / "HUD"):
         local_path(folder).mkdir(parents=True, exist_ok=True)
-    for course in sorted(map_packs(files)):
-        source = local_path(streaming / course)
-        if not source.is_dir():
-            continue
-        target = local_path(maps / course)
-        if not target.exists():
-            # Same-volume rename keeps custom files and existing hard links.
-            source.rename(target)
-            continue
-        # A player may already have a Mods folder. Merge missing stock files,
-        # leaving conflicting copies and unrecognised files available to them.
-        parents = {source}
-        for name, (size, expected) in course_files(course, files).items():
-            old = local_path(member(streaming, name))
-            new = local_path(member(maps, name))
-            parents.update(p for p in old.parents if p.is_relative_to(source))
-            if not old.is_file():
-                continue
-            if not new.exists():
-                new.parent.mkdir(parents=True, exist_ok=True)
-                old.rename(new)
-            elif new.is_file() and old.stat().st_size == size == new.stat().st_size:
-                if digest(old) == expected == digest(new):
-                    old.unlink()
-        for folder in sorted(parents, key=lambda p: len(p.parts), reverse=True):
-            if folder.is_dir() and not any(folder.iterdir()):
-                folder.rmdir()
     return maps
 
 

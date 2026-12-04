@@ -200,9 +200,11 @@ for name in os.environ.get('IDAS3_FLOW_CASES', 'plain,steam-library-link,linked-
                 session = unix(next(entry['session'] for entry in reversed(flow['observations']) if entry['session']))
                 status = json.loads((session / 'result.json').read_text())
                 assert status['passed'] and status['cleanupSafe'] and not status['rollbackNeeded'], status
-                assert hashlib.sha256((session / 'install.exe').read_bytes()).hexdigest() == report['helperSha256']
+                assert not (session / 'install.exe').exists()
+                installed = player.parent / 'InitialDUnity_Data/Updater' / report['helperSha256'] / 'UpdateInstaller.exe'
+                assert hashlib.sha256(installed.read_bytes()).hexdigest() == report['helperSha256']
                 assert all(not (session / payload).exists() for payload in ('stage', 'backup', 'game.zip', 'content.zip'))
-                result.update(embeddedHelperVerified=True, payloadsCleaned=True)
+                result.update(installedHelperVerified=True, payloadsCleaned=True)
             if name == 'patch':
                 assert server.downloads == ['/patch.zip'], server.downloads
             if name == 'damaged-retained':

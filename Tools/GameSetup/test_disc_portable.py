@@ -27,7 +27,7 @@ class PortableStorageTests(unittest.TestCase):
             self.assertFalse(previous.exists())
             self.assertEqual((user / "Previous setup files/custom.txt").read_text(), "keep")
 
-    def test_verified_move_retry_and_conflict(self):
+    def test_verified_copy_retry_and_conflict(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             old, data = root / "previous", root / "game/UserData"
@@ -39,21 +39,21 @@ class PortableStorageTests(unittest.TestCase):
             (before / "replay").write_bytes(b"identical")
             (after / "replay").write_bytes(b"identical")
             (old / "other").write_bytes(b"leave alone")
-            # A locked input must stay recoverable even if an earlier file moved.
-            with (before / "replay").open("rb"):
+            # A locked input must stay recoverable even if an earlier file was copied.
+            with (before / "replay").open("r+b"):
                 with self.assertRaises(OSError):
                     disc_portable.migrate(data, old, root / "temp", "Driver")
                 self.assertFalse((data / "migration-v1.json").exists())
                 self.assertTrue((before / "replay").is_file())
             disc_portable.migrate(data, old, root / "temp", "Driver")
-            self.assertFalse(before.exists())
+            self.assertEqual((before / "card").read_bytes(), b"previous card")
+            self.assertEqual((before / "replay").read_bytes(), b"identical")
             self.assertEqual((after / "card").read_bytes(), b"portable card")
             self.assertEqual((after / "replay").read_bytes(), b"identical")
             recovered, = (data / "Migration conflicts/userdata/saves").glob("card.*")
             self.assertEqual(recovered.read_bytes(), b"previous card")
             self.assertEqual((old / "other").read_bytes(), b"leave alone")
             self.assertEqual((data / "online-username.txt").read_text(), "Driver")
-            before.mkdir(parents=True)
             (before / "new card").touch()
             disc_portable.migrate(data, old, root / "temp", "New driver")
             self.assertTrue((before / "new card").exists())
@@ -77,7 +77,7 @@ class PortableStorageTests(unittest.TestCase):
             with patch.object(disc_portable, "ROOT", root), patch.object(disc_portable, "SETUP", setup):
                 disc_portable.prepare_runtime()
                 self.assertEqual(public.read_bytes(), legacy.read_bytes())
-                self.assertTrue(legacy.stat().st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN)
+                self.assertFalse(legacy.stat().st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN)
                 self.assertFalse(public.stat().st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN)
                 stamp = public.stat().st_mtime_ns
                 disc_portable.prepare_runtime()

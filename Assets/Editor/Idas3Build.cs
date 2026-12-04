@@ -11,6 +11,20 @@ using Debug = UnityEngine.Debug;
 [InitializeOnLoad]
 public static class Idas3Build
 {
+    [UnityEditor.Callbacks.PostProcessBuild(99)]
+    private static void StageWindowsUpdateHelper(BuildTarget target,string outputPath)
+    {
+        if(target!=BuildTarget.StandaloneWindows64)return;
+        string source=Path.Combine(Application.dataPath,"Resources/UpdateInstaller.exe.bytes");
+        if(Idas3UpdateStaging.Hash(source)!=Idas3Updates.UpdateHelperSha256)throw new IOException("Windows update helper checksum differs from the player reference.");
+        string folder=Path.Combine(Path.GetDirectoryName(outputPath),Path.GetFileNameWithoutExtension(outputPath)+"_Data","Updater",Idas3Updates.UpdateHelperSha256);
+        Idas3UpdateStaging.NoLinks(folder);
+        Directory.CreateDirectory(folder);
+        string destination=Path.Combine(folder,"UpdateInstaller.exe");
+        Idas3UpdateStaging.NoLinks(destination);
+        File.Copy(source,destination,true);
+    }
+
     [UnityEditor.Callbacks.PostProcessBuild(100)]
     private static void StageRomInstructions(BuildTarget target,string outputPath)
     {

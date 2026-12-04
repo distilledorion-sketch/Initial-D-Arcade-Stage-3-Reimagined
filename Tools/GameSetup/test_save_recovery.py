@@ -38,7 +38,7 @@ class RecoveryTests(unittest.TestCase):
         self.put(path / "driver_profiles_v1/car_00.profile", "profile "+str(wins))
         return path
 
-    def test_marked_empty_upgrade_finds_external_card_options_hud_and_replays(self):
+    def test_external_cards_options_hud_and_replays_require_folder_selection(self):
         self.put(self.dest / "migration-v1.json", '{"files":1}')
         card = self.card(self.src, 1, 57)
         self.put(card / "driver_profiles_v1/best.idghost", "ghost")
@@ -48,7 +48,7 @@ class RecoveryTests(unittest.TestCase):
         self.put(self.old / "Mods/HUD/game2d/texture_053.png","custom needle")
         current, found = recovery.candidates(self.game, self.windows)
         self.assertFalse(current["cards"])
-        self.assertEqual([str(self.src)], [s["path"] for s in found if s["missing"]])
+        self.assertEqual(found, [])
         self.assertEqual(recovery.game_data(self.old), recovery.game_data(self.src))
         entries = list(recovery.entries(self.src, self.old / "Mods/HUD"))
         self.assertGreater(recovery.restore(self.game, entries), 0)

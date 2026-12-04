@@ -16,7 +16,7 @@ STREAMING = "InitialDUnity_Data/StreamingAssets/"
 
 
 def assemble(base_package, player, output, program=None, japanese_plugin=None, japanese_program=None):
-    from package_disc_player import converter_sources, write_japanese_base
+    from package_disc_player import converter_sources, write_japanese_base, write_update_helper
     converters = {"converters/" + path.name: path for path in converter_sources()}
     helpers = {name + ".exe" for name in (
         "capture_original_assembly", "capture_car_presentation", "capture_original_car_materials",
@@ -132,6 +132,7 @@ def assemble(base_package, player, output, program=None, japanese_plugin=None, j
             for relative, source in ghost.items():
                 target.write(source, STREAMING + relative)
             target.writestr(PREFIX + "additional-content.json", json.dumps(extra, sort_keys=True))
+            write_update_helper(target, player)
             for path in sorted(player.rglob("*")):
                 if not path.is_file() or path == original_plugin:
                     continue

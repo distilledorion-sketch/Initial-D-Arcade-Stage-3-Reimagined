@@ -34,14 +34,11 @@ returns you to the same screen or paused race. Replay Viewer.cmd can also open
 a local .idreplay recording in the running game.
 
 Saves, settings, replays, online records, logs and game caches live in UserData.
-On first play, close older Windows builds. The launcher moves previous game
-files from this Windows profile into UserData, verifying each file first.
-When another copy contains missing cards or settings, setup offers recovery.
-Choose the folder whose cards, wheel/controller bindings and HUD you want.
-For older installations on another drive, open Recover Saves and Settings.cmd
-in the game folder. Close both games before restoring. Existing slots absent
-from the source stay available. Replaced cards and settings are backed up in
-UserData/Save recovery backups. The selected game folder keeps its originals.
+Startup and updates use the saves already in this installation's UserData.
+Open Recover Saves and Settings.cmd and select a previous game folder to copy
+your cards, controller bindings, replays and HUD selections. Close both games
+first. Recovery keeps the originals and backs up any replaced data in
+UserData/Save recovery backups.
 The HUD includes the original meter, 113 alternate meters and 314 ornaments.
 Saved meter styles, layouts, ornament choices and custom HUD artwork carry over.
 If the previous settings backup contains a reset meter or ornament, setup can
@@ -53,8 +50,7 @@ The original nine courses and full Stage 3 soundtrack come from your disc.
 Extra songs and Sound Room tracks are included. The game runs with no mod maps.
 To install an optional track, extract its ZIP into Mods\Maps beside the game.
 Download mod maps at https://gamebanana.com/games/26479.
-For example, the Enna Skyline pack creates Mods\Maps\ENNA. Existing course
-installations are kept, including courses migrated from older game folders.
+For example, the Enna Skyline pack creates Mods\Maps\ENNA. Put any older optional course you want to use in Mods\Maps.
 To make a car or HUD skin, open Mods\Texture Workshop.cmd and choose a car
 or HUD bank. The workshop exports editable PNGs from your disc to
 Mods\Workshop. Edit a PNG and copy it to the matching folder under Mods\Cars
@@ -123,9 +119,8 @@ disk space. The courses, textures, and music keep their original quality.
 
 For an existing installation, close the game before using the standalone setup.
 It reuses your local ROM and previously verified game files.
-Upgrading the original Windows release builds its disc cache before retiring
-the previous assets. Altered or unrecognized previous assets are kept under
-UserData/Previous Windows Assets. If you supplied CUE/BIN files to the old
+For a pre-disc Windows build, install into a new folder and use Recover Saves
+and Settings if you want its cards or settings. If you supplied CUE/BIN files to the old
 player, select your GDS-0033 or GDS-0032C CHD when asked. Leave setup open until it finishes.
 The Windows player and conversion tools run locally. No Python installation,
 Unity Editor or external downloads are required for setup.

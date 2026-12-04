@@ -13,4 +13,4 @@ def build(output):
     subprocess.run([str(compiler), "/nologo", "/target:winexe", "/optimize+",
                     "/win32icon:" + str(source.with_name("Reimagined.ico")),
                     "/reference:System.Windows.Forms.dll", "/reference:System.Web.Extensions.dll",
-                    "/out:" + str(output), str(source)], check=True)
+                    "/out:" + str(output), str(source), str(source.with_name("PortableSetup.cs"))], check=True)

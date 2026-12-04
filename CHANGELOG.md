@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.95-community-replays.69 - December 4, 2026
+
+- A prepared Windows installation now starts the game directly. PowerShell and Python no longer run on every launch.
+- The game reads saves, settings and replays from its own UserData folder. Startup and updates no longer search for or move files from older installations. To bring back an old card, open **Recover Saves and Settings.cmd** and choose the old game folder. Recovery keeps the original files and backs up anything it replaces.
+- The in-game updater verifies its installed helper before applying an update. The replay shortcut now opens recordings through the game launcher.
+
 ## 0.3.95-community-replays.68 - December 4, 2026
 
 - Fixed headlight lenses that stayed bright in the rearview mirror after an opponent switched their lights off in Midnight Mode. Nearby streetlights can still illuminate the car.

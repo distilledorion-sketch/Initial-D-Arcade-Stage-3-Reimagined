@@ -143,22 +143,6 @@ def install_cache_files(project, setup, files, receipt):
             os.replace(stage, dest)
         receipt[rel] = expected
         updated = True
-    # Remove only byte-identical originals that this edition previously installed.
-    # Writing the MP3s first also makes a partial upgrade safe to retry.
-    previous = json.loads((setup / "previous-song-hashes.json").read_text(encoding="utf-8"))
-    for rel, old_hash in previous.items():
-        old_rel = PurePosixPath(rel)
-        replacement = old_rel.with_suffix(".mp3").as_posix()
-        if (old_rel.parts[:2] != ("original_audio", "streams") or len(old_rel.parts) != 4 or
-                replacement == rel or CACHE + replacement not in files):
-            raise ValueError(f"Invalid previous song entry: {rel}")
-        for root in (project / "data", setup / "additional-data"):
-            path = member(root, rel)
-            if path.is_file() and digest(path) == old_hash:
-                path.unlink()
-        if receipt.get(rel) == old_hash and not member(project / "data", rel).exists():
-            del receipt[rel]
-            updated = True
     return updated
 
 

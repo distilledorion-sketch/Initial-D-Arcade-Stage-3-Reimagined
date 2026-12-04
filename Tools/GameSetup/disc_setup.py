@@ -444,17 +444,22 @@ def install(chd, security, target, helpers, converters, previous_scores=None):
             save_receipt(target, receipt)
         print(f"Verified existing disc assets in {target}.")
         return
-    previous = target.parents[2] / "UserData/.disc-cache-upgrade" if target.parts[-3:] == ("InitialDUnity_Data", "StreamingAssets", "IDAS3") else None
+    previous = target.parents[1] / "RegionCache/.previous-conversion" if target.parts[-3:] == ("InitialDUnity_Data", "StreamingAssets", "IDAS3") else None
     if previous:
         from disc_portable import plain
         plain(previous)
         plain(target)
         # If Windows stopped between the two renames, restore the previous tree before retrying.
-        if not target.exists() and previous.is_dir() and (is_windows_cache(previous) or recorded_disc(previous)):
+        if not target.exists() and previous.is_dir() and recorded_disc(previous):
             previous.rename(target)
-    upgrade = previous is not None and target.is_dir() and not previous.exists() and (is_windows_cache(target) or recorded_disc(target))
+            receipt = recorded_disc(target)
+    if previous and previous.exists() and receipt and recorded_disc(previous):
+        # Keep the last conversion intact while preparing a subsequent upgrade.
+        import uuid
+        previous.rename(previous.with_name("previous-conversion-" + uuid.uuid4().hex))
+    upgrade = previous is not None and target.is_dir() and not previous.exists() and receipt is not None
     if target.exists() and not upgrade:
-        raise ValueError(f"The destination already exists with incomplete or different contents. Choose a new directory: {target}")
+        raise ValueError(f"This folder contains an older or unrecognized installation. Install into a new folder, then use Recover Saves and Settings to select the previous game. Existing files remain in {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".idas3-source-", dir=target.parent) as work:
         temp = Path(work)
@@ -683,7 +688,7 @@ def main():
         from skin_workshop import install_shortcut
         install_shortcut(target.parents[2])
         added = disc_extras.install_cache_files(target, HERE, extra_files, receipt["files"])
-        recovered_language = base_region == "gds-0033" and recover_japanese_artwork(target, receipt["files"])
+        recovered_language = base_region == "gds-0033" and (target / "data/localization/ja").is_dir() and recover_japanese_artwork(target, receipt["files"])
         trimmed = trim_conversion_files(target / "data", receipt["files"])
         if added or trimmed or recovered_language:
             save_receipt(target, receipt)

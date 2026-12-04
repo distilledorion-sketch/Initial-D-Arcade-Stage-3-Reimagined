@@ -27,9 +27,6 @@ kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
                                wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
 kernel.CreateFileW.restype = wintypes.HANDLE
-kernel.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int,
-                                             wintypes.LPVOID, wintypes.DWORD]
-kernel.SetFileInformationByHandle.restype = wintypes.BOOL
 kernel.SetFileAttributesW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
 kernel.SetFileAttributesW.restype = wintypes.BOOL
 kernel.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -104,11 +101,10 @@ def write_text(path, text):
 
 def transfer(source, target, data):
     # Hold the original against changes from other processes until verified.
-    # DELETE access lets us remove this exact open file even across volumes.
     plain(source)
     plain(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    handle = kernel.CreateFileW(str(source), 0x80010000, 1, None, 3, 0, None)
+    handle = kernel.CreateFileW(str(source), 0x80000000, 1, None, 3, 0, None)
     if handle == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -143,9 +139,6 @@ def transfer(source, target, data):
                 staged.rename(target)  # Windows will never replace an existing file here.
             if checksum(target) != expected:
                 raise OSError(f"Destination changed during migration: {target.name}")
-            remove = wintypes.BOOL(True)
-            if not kernel.SetFileInformationByHandle(handle, 4, ctypes.byref(remove), ctypes.sizeof(remove)):
-                raise ctypes.WinError(ctypes.get_last_error())
             return conflict
         finally:
             staged.unlink(missing_ok=True)
@@ -159,7 +152,6 @@ def migrate_tree(source, target, data, counts):
         plain(target).mkdir(exist_ok=True, parents=True)
         for child in list(source.iterdir()):
             migrate_tree(child, target / child.name, data, counts)
-        source.rmdir()
     else:
         counts["conflicts"] += int(transfer(source, target, data))
         counts["files"] += 1
@@ -210,7 +202,7 @@ def migrate(data, old, old_temp, name):
         if name and not username.exists():
             write_text(username, name)
         write_text(marker, json.dumps(counts) + "\n")
-        print(f"Moved or verified {counts['files']} previous game files; {counts['conflicts']} conflicts preserved.")
+        print(f"Copied or verified {counts['files']} previous game files; {counts['conflicts']} conflicts preserved.")
 
 
 def import_original(disc, security, root=ROOT, region="gds-0033", link_disc=True):
@@ -276,8 +268,10 @@ def prepare_runtime():
     # Released updaters stage the launcher at its original path. Materialize
     # the public name during both standalone setup and post-update startup.
     legacy = plain(ROOT / "InitialDUnity.exe")
-    files = {"InitialDUnity.bin": SETUP / "runtime/InitialDUnity.bin",
-             PUBLIC_LAUNCHER: legacy}
+    files = {}
+    if SETUP != ROOT / "setup":
+        files["InitialDUnity.bin"] = SETUP / "runtime/InitialDUnity.bin"
+    files[PUBLIC_LAUNCHER] = legacy
     for name in ("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
         files[name] = SETUP / "tools" / name
     for name, source in files.items():
@@ -292,8 +286,8 @@ def prepare_runtime():
                 raise OSError(f"Could not verify {name} in the game folder.")
             os.replace(pending, dest)
     attributes = legacy.stat().st_file_attributes
-    if not attributes & stat.FILE_ATTRIBUTE_HIDDEN:
-        if not kernel.SetFileAttributesW(str(legacy), attributes | stat.FILE_ATTRIBUTE_HIDDEN):
+    if attributes & stat.FILE_ATTRIBUTE_HIDDEN:
+        if not kernel.SetFileAttributesW(str(legacy), (attributes & ~stat.FILE_ATTRIBUTE_HIDDEN) or stat.FILE_ATTRIBUTE_NORMAL):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
@@ -308,22 +302,19 @@ def retire_duplicate_course_packs():
 
 
 def install_shortcuts():
+    # Upgrade only shortcuts issued by earlier packages. Keep player edits.
     shortcuts = {
-        "Play Reimagined.cmd": ("6d6a010b0fdb52e6aeca666847fac6709481fb5d2d533f13b8d925c4567cf6db", '"%~dp0Initial D Arcade Stage 3 Reimagined.exe" %*'),
-        "Verify Game Files.cmd": ("276c1ffa36ac18f46a2dfc81eeb89a2bdf86df1c691881fac2c0cb2df70243bd",
-                                 r'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0InitialDUnity_Data\GameSetup\Play.ps1" -Verify' + "\r\npause")
+        "Play Reimagined.cmd": ("%*", {"6d6a010b0fdb52e6aeca666847fac6709481fb5d2d533f13b8d925c4567cf6db",
+                                       "5c30d39cefa357808653cc5fb8af257164246365309a66303059a3d3c05a8d06"}),
+        "Verify Game Files.cmd": ("--verify", {"276c1ffa36ac18f46a2dfc81eeb89a2bdf86df1c691881fac2c0cb2df70243bd",
+                                               "0eb22048a629cc8e30d170c443606d23b6df747da013a1a272bc2cda39ee5d96",
+                                               "78f05cb4304273564514bef2129c416ce3437e19e46493f557d6d9f55e0830f0"}),
+        "Recover Saves and Settings.cmd": ("--recover-saves", {"604020a8d56e27ac5318dff61b0e1d6dda11fc53e704c7dc05752f4d7f4f4355"}),
     }
-    recover = plain(ROOT / "Recover Saves and Settings.cmd")
-    if not recover.exists():
-        write_text(recover, '@echo off\r\n' + r'powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "%~dp0InitialDUnity_Data\GameSetup\Play.ps1" -RestoreSaves' + '\r\nif errorlevel 1 pause\r\n')
-    for name, (previous_hash, command) in shortcuts.items():
+    for name, (arguments, known_hashes) in shortcuts.items():
         path = plain(ROOT / name)
-        known_hashes = {previous_hash}
-        if name == "Verify Game Files.cmd":
-            known_hashes.add("0eb22048a629cc8e30d170c443606d23b6df747da013a1a272bc2cda39ee5d96")
-        if not path.exists() or checksum(path) in known_hashes or (
-                name == "Play Reimagined.cmd" and checksum(path) == "5c30d39cefa357808653cc5fb8af257164246365309a66303059a3d3c05a8d06"):
-            write_text(path, "@echo off\r\n" + command + "\r\n")
+        if not path.exists() or checksum(path) in known_hashes:
+            write_text(path, f'@echo off\r\n"%~dp0{PUBLIC_LAUNCHER}" {arguments}\r\n')
 
 
 def retire_old_setup_name():
@@ -389,7 +380,7 @@ def retire_previous_installation():
             previous.rename(destination)
     # Retire identical files left behind by the previous portable package.
     old = plain(ROOT / "setup")
-    if old.is_dir():
+    if old != SETUP and old.is_dir():
         retired_songs = json.loads((SETUP / "previous-song-hashes.json").read_text())
         for name, expected in retired_songs.items():
             rel = Path(name)
@@ -457,8 +448,6 @@ def main():
     elif args.action == "runtime":
         prepare_runtime()
         install_shortcuts()
-        retire_old_setup_name()
-        retire_duplicate_course_packs()
     elif args.action == "disc-region":
         from disc_setup import disc_region
         if not args.chd:

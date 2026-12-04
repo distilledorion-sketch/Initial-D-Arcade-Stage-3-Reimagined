@@ -9,13 +9,13 @@ JOIN DISCORD: [https://discord.gg/mJCZ5AvBb](https://discord.gg/fUZySYrPss)
 
 ## Play
 
-1. Download **Initial-D-Setup-0.3.95.68.zip** from **Releases**. Extract it and run **Install Initial D Arcade Stage 3 Reimagined.exe**.
+1. Download **Initial-D-Setup-0.3.95.69.zip** from **Releases**. Extract it and run **Install Initial D Arcade Stage 3 Reimagined.exe**.
 2. Choose a writable game folder. Supply either the English GDS-0033 CHD with `317-0384-COM.pic` or `initdv3e.zip`, or the Japanese Rev C GDS-0032C CHD with `317-0379-jpn.pic` or `initdv3j.zip`. One matching pair supplies the complete regional game. **Options → Gameplay** lets you change the custom menu language independently and switch ROM regions on restart.
 3. Launch **Initial D Arcade Stage 3 Reimagined.exe**. Extract optional tracks into `Mods/Maps` beside the game, then open **Mods** in Time Attack to select one. [Download mod maps on GameBanana](https://gamebanana.com/games/26479)
 
-Select **Update** in the game to install Windows update **.68**. The standalone setup can also update your existing game folder. Keep older copies of the game closed during the first launch so setup can migrate your previous player files into `UserData`. Keep this folder when moving or backing up the game.
+Select **Update** in the game to install Windows update **.69**. The standalone setup can also update your existing game folder. The game uses the `UserData` folder in your installation. Keep that folder when moving or backing up the game.
 
-If an earlier update opened with a blank card or default settings, choose your previous installation when prompted. You can also open **Recover Saves and Settings.cmd** in the game folder and select the old folder on any drive. Restore includes card progress, controls, local records, HUD artwork, tachometers and ornaments. Replaced data is backed up in `UserData/Save recovery backups`.
+To recover a card or settings from an older copy, close both games, open **Recover Saves and Settings.cmd**, and select the old game folder. If your installation predates disc setup, install into a new folder first. Restore includes card progress, controls, local records, HUD artwork, tachometers and ornaments. Replaced data is backed up in `UserData/Save recovery backups`.
 
 For manual setup, extract the Windows x64 ZIP to a writable folder and open `InitialDUnity.exe` once. After setup, use **Initial D Arcade Stage 3 Reimagined.exe**. See the [changelog](CHANGELOG.md) for this update.
 

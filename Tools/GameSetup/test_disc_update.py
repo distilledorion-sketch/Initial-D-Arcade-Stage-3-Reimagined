@@ -241,29 +241,16 @@ class DiscUpdateTests(unittest.TestCase):
             self.assertFalse(disc_courses.restore_pending(streaming, root / "setup", files))
             self.assertTrue(archive.is_file())
 
-    def test_installed_maps_move_once_and_retain_local_files(self):
+    def test_setup_leaves_legacy_map_folders_untouched(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            streaming = root / "InitialDUnity_Data/StreamingAssets"
-            course = streaming / "HAKONE"
-            course.mkdir(parents=True)
-            (course / "menu.idastex").write_bytes(b"menu")
-            (course / "custom").write_bytes(b"mine")
-            files = {"HAKONE/menu.idastex": (4, hashlib.sha256(b"menu").hexdigest())}
-            maps = disc_courses.prepare_maps(streaming, files)
-            self.assertEqual(maps, root / "Mods/Maps")
-            self.assertFalse(course.exists())
-            self.assertEqual((maps / "HAKONE/custom").read_bytes(), b"mine")
-            self.assertTrue(all((root / "Mods" / n).is_dir() for n in ("Cars", "HUD")))
-            disc_extras.verify_external(streaming, files)
-            course.mkdir()
-            (course / "menu.idastex").write_bytes(b"edit")
-            disc_courses.prepare_maps(streaming, files)
-            self.assertEqual((course / "menu.idastex").read_bytes(), b"edit")
-            self.assertEqual((maps / "HAKONE/menu.idastex").read_bytes(), b"menu")
-            (course / "menu.idastex").write_bytes(b"menu")
-            disc_courses.prepare_maps(streaming, files)
-            self.assertFalse(course.exists())
+            streaming = Path(folder) / "InitialDUnity_Data/StreamingAssets"
+            old = streaming / "ENNA"
+            old.mkdir(parents=True)
+            (old / "menu.idastex").write_bytes(b"previous")
+            maps = disc_courses.prepare_maps(streaming, {"ENNA/menu.idastex": [8, "unused"]})
+            self.assertTrue(maps.is_dir())
+            self.assertFalse((maps / "ENNA").exists())
+            self.assertEqual((old / "menu.idastex").read_bytes(), b"previous")
 
     def test_fresh_course_install_and_updated_mod_backup(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -336,7 +323,7 @@ class DiscUpdateTests(unittest.TestCase):
             self.assertFalse(trim_conversion_files(data, files))
             self.assertEqual(preview.read_bytes(), b"generated")
 
-    def test_failed_disc_extraction_keeps_original_installation(self):
+    def test_old_bundled_installation_requires_new_folder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cache = root / "InitialDUnity_Data/StreamingAssets/IDAS3"
@@ -346,7 +333,7 @@ class DiscUpdateTests(unittest.TestCase):
             original.write_bytes(b"playable")
             with patch.object(disc_setup, "prepare_disc_inputs", return_value=(None, None, "rom/gds-0033.chd", "gds-0033")), \
                     patch.object(disc_setup, "extract_original", side_effect=OSError("interrupted read")):
-                with self.assertRaisesRegex(OSError, "interrupted read"):
+                with self.assertRaisesRegex(ValueError, "Install into a new folder"):
                     disc_setup.install(None, None, cache, root, root)
             self.assertEqual(original.read_bytes(), b"playable")
             self.assertFalse((root / "UserData/.disc-cache-upgrade").exists())
