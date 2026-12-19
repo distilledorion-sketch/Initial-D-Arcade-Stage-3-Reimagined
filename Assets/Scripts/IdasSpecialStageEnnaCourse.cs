@@ -25,6 +25,22 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
     int sceneryNode=-1;
     int visibilityFirst,visibilityLast=-1;
     sealed class Part { public Mesh mesh; public int material; }
+    // One interleaved upload per part. Keep all six original channels, even
+    // the zero ones, so the shader never aliases a missing UV to another UV.
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct SceneryVertex {
+        public Vector3 position,normal;
+        public Color32 color;
+        public Vector2 uv,offset,faceFlags;
+    }
+    static readonly VertexAttributeDescriptor[] SceneryLayout={
+        new VertexAttributeDescriptor(VertexAttribute.Position,VertexAttributeFormat.Float32,3),
+        new VertexAttributeDescriptor(VertexAttribute.Normal,VertexAttributeFormat.Float32,3),
+        new VertexAttributeDescriptor(VertexAttribute.Color,VertexAttributeFormat.UNorm8,4),
+        new VertexAttributeDescriptor(VertexAttribute.TexCoord0,VertexAttributeFormat.Float32,2),
+        new VertexAttributeDescriptor(VertexAttribute.TexCoord1,VertexAttributeFormat.Float32,2),
+        new VertexAttributeDescriptor(VertexAttribute.TexCoord2,VertexAttributeFormat.Float32,2)
+    };
     readonly List<Mesh> meshes=new List<Mesh>();
     readonly List<Texture2D> textures=new List<Texture2D>();
     readonly List<Material> materials=new List<Material>();
@@ -54,22 +70,25 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
         try{UpdateScene();}finally{DiagnosticUpdateMs=(Time.realtimeSinceStartupAsDouble-began)*1000;}
     }
     void UpdateScene(){
-        bool active=(Flags&SceneFlag)!=0&&(Flags&(1u|4096u|262144u))==0;
-        if(active&&(!loaded||LoadedCourseId!=CourseId(Flags))){
-            try{ClearScenery();Load(CourseId(Flags));}catch(Exception e){Debug.LogException(e);enabled=false;Application.Quit(1);return;}
+        uint flags=Flags;
+        bool active=(flags&SceneFlag)!=0&&(flags&(1u|4096u|262144u))==0;
+        if(active&&(!loaded||LoadedCourseId!=CourseId(flags))){
+            try{ClearScenery();Load(CourseId(flags));}catch(Exception e){Debug.LogException(e);enabled=false;Application.Quit(1);return;}
         }
         if(active!=visible){foreach(Transform child in transform)child.gameObject.SetActive(active);visible=active;visibilityLast=-1;}
         if(!active){
             // Preserve menus/results, but do not retain an entire hidden track
             // while the original or Stage 8/Zero scenery owns another race.
-            if(loaded&&(Flags&8u)!=0&&(Flags&(1u|1024u|4096u|262144u))==0)ClearScenery();
+            if(loaded&&(flags&8u)!=0&&(flags&(1u|1024u|4096u|262144u))==0)ClearScenery();
             return;
         }
         UpdateSceneryVisibility();
-        bool reverse=(Flags&32768u)!=0;
-        for(int i=0;i<2;++i)gates[i].SetActive((i==1)==reverse);
-        int weather=(Flags&131072u)!=0?1:0;
-        for(int i=0;i<2;++i)skies[i].SetActive(i==weather);
+        int direction=(flags&32768u)!=0?1:0;
+        int weather=(flags&131072u)!=0?1:0;
+        for(int i=0;i<2;++i){
+            if(gates[i].activeSelf!=(i==direction))gates[i].SetActive(i==direction);
+            if(skies[i].activeSelf!=(i==weather))skies[i].SetActive(i==weather);
+        }
         if(appliedWeather!=weather){
             var light=weatherLighting[weather];
             foreach(var material in materials){
@@ -160,6 +179,11 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
         string geometry=string.IsNullOrEmpty(manifest.geometry)?"enna.bin":manifest.geometry;
         Require(Path.GetFileName(geometry)==geometry,"Special Stage geometry path");
         var partMaterials=new Dictionary<int,int>();
+        // Scratch storage belongs to this load only. Each upload copies the
+        // requested range before we reuse the arrays.
+        var vertices=Array.Empty<SceneryVertex>();
+        var smallIndices=Array.Empty<ushort>();
+        var largeIndices=Array.Empty<int>();
         using(var r=new BinaryReader(File.OpenRead(Path.Combine(root,geometry)))){
             string signature=Encoding.ASCII.GetString(r.ReadBytes(4));bool partFlags=signature=="ENN2";
             Require(partFlags||signature=="ENN1","Special Stage geometry signature");int count=r.ReadInt32();Require(count>0&&count<512,"Enna model count");
@@ -171,30 +195,36 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
                     int material=r.ReadInt32(),nv=r.ReadInt32(),ni=r.ReadInt32();
                     int flags=partFlags?r.ReadInt32():0;
                     Require(material>=0&&material<manifest.textureNames.Length&&nv>=0&&nv<1000000&&ni>=0&&ni<3000000&&ni%3==0&&(flags&~3)==0,"Enna mesh header");
-                    var vertices=new Vector3[nv];var uv=new Vector2[nv];var colors=new Color32[nv];var indices=new int[ni];
+                    if(vertices.Length<nv)vertices=new SceneryVertex[nv];
+                    // Paired guardrail and gate skins share a plane. Always
+                    // overwrite this flag, including when reusing a paired buffer.
+                    bool paired=(flags&2)!=0||IsPairedTexture(manifest,manifest.textureNames[material])&&!(gateBaseline&&IsPairedGateTexture(manifest.textureNames[material]));
+                    var faceFlags=paired?Vector2.right:Vector2.zero;
                     for(int v=0;v<nv;++v){
                         if((v&4095)==0)Idas3.Multiplayer.Idas3OnlineTransportPump.KeepAliveDuringNativeLoad();
                         // Raw PS2 coordinates: D3's captured camera matrices
                         // already own handedness. Do not apply the Editor-only Z flip.
-                        vertices[v]=Vec(r);uv[v]=new Vector2(r.ReadSingle(),r.ReadSingle());
+                        vertices[v].position=Vec(r);vertices[v].uv=new Vector2(r.ReadSingle(),r.ReadSingle());
                         byte red=r.ReadByte(),green=r.ReadByte(),blue=r.ReadByte(),alpha=r.ReadByte();
-                        colors[v]=new Color32((byte)Math.Min(255,red*2),(byte)Math.Min(255,green*2),(byte)Math.Min(255,blue*2),(byte)Math.Min(255,alpha*2));
+                        vertices[v].color=new Color32((byte)Math.Min(255,red*2),(byte)Math.Min(255,green*2),(byte)Math.Min(255,blue*2),(byte)Math.Min(255,alpha*2));
+                        vertices[v].faceFlags=faceFlags;
                     }
-                    for(int i=0;i<ni;++i){indices[i]=r.ReadInt32();Require(indices[i]>=0&&indices[i]<nv,"Enna index");}
-                    var mesh=new Mesh{name=name+"_"+p,indexFormat=IndexFormat.UInt32};meshes.Add(mesh);
-                    mesh.vertices=vertices;mesh.uv=uv;mesh.colors32=colors;
-                    // The shared D3 shader reads these channels even for PS2
-                    // PCT meshes. Explicit zeros prevent missing UV streams
-                    // aliasing texture UVs as paired-leaf rejection flags.
-                    mesh.normals=new Vector3[nv];mesh.uv2=new Vector2[nv];
-                    var faceFlags=new Vector2[nv];
-                    // Paired guardrail and gate skins share the same plane.
-                    // Reuse the D3 imported-face rejection in world space so
-                    // both main and mirror cameras draw only the facing side.
-                    if((flags&2)!=0||IsPairedTexture(manifest,manifest.textureNames[material])&&!(gateBaseline&&IsPairedGateTexture(manifest.textureNames[material])))
-                        for(int v=0;v<nv;++v)faceFlags[v]=Vector2.right;
-                    mesh.uv3=faceFlags;
-                    mesh.triangles=indices;mesh.RecalculateBounds();mesh.UploadMeshData(true);
+                    bool small=nv<=ushort.MaxValue;
+                    if(small&&smallIndices.Length<ni)smallIndices=new ushort[ni];
+                    if(!small&&largeIndices.Length<ni)largeIndices=new int[ni];
+                    for(int i=0;i<ni;++i){
+                        int index=r.ReadInt32();Require(index>=0&&index<nv,"Enna index");
+                        if(small)smallIndices[i]=(ushort)index;else largeIndices[i]=index;
+                    }
+                    var mesh=new Mesh{name=name+"_"+p,indexFormat=small?IndexFormat.UInt16:IndexFormat.UInt32};meshes.Add(mesh);
+                    mesh.SetVertexBufferParams(nv,SceneryLayout);
+                    if(nv!=0)mesh.SetVertexBufferData(vertices,0,0,nv);
+                    if(small)mesh.SetTriangles(smallIndices,0,ni,0,false);
+                    else mesh.SetTriangles(largeIndices,0,ni,0,false);
+                    // Course parts are authored in world coordinates. Compute
+                    // bounds from the final vertex stream before Unity culls it.
+                    mesh.RecalculateBounds();
+                    mesh.UploadMeshData(true);
                     if(flags!=0){
                         int key=material*4+flags;
                         if(!partMaterials.TryGetValue(key,out int variant)){

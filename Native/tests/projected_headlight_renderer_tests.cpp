@@ -1,4 +1,5 @@
 #include "renderer.h"
+#include "original_headlight_presentation.h"
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -6,6 +7,41 @@ using namespace idas3;
 namespace {
 unsigned checks=0;
 void check(bool okay,const char*why){++checks;if(!okay)throw std::runtime_error(why);}
+void checkInterpolation(const NativeModelChunk& chunk){
+    NativeModel model;model.chunks={chunk};
+    HeadlightMeshInterpolation display;display.initialize(model);
+    auto& vertices=model.chunks[0].batches[0].vertices;
+    auto sampledX=[&](float alpha){return display.sample(model,alpha).chunks[0].batches[0].vertices[0].position.x;};
+    display.beforePublish(model,true);
+    vertices[0].position={4,0,0};
+    check(&display.sample(model,.5f)==&model,"First complete projection must snap");
+    display.beforePublish(model,true);
+    vertices[0].position.x=5;
+    check(sampledX(0)==4&&sampledX(.5f)==4.5f&&sampledX(.25f)==4.25f,"Render samples must use fixed endpoints");
+    check(&display.sample(model,1)==&model&&vertices[0].position.x==5,"Rendering changed the source model");
+    auto other=model;
+    check(&display.sample(other,.5f)==&other,"Blended different projectors");
+    const auto saved=vertices.back();
+    vertices.back().position.y+=1;
+    check(&display.sample(model,.5f)==&model,"Blended across disconnected road surfaces");
+    vertices.back()=saved;vertices.back().position.x+=10;
+    check(&display.sample(model,.5f)==&model,"Blended through a teleport");
+    vertices.back()=saved;vertices.back().color0=vertices.back().color1=0x007f7f7f;
+    const auto& shaded=display.sample(model,.5f).chunks[0].batches[0].vertices;
+    check(shaded.front().position.x==4.5f&&shaded.back().color0==0x007f7f7f&&shaded.back().color1==0x007f7f7f,
+        "A road tint change interrupted motion or blended a color");
+    vertices.back()=saved;vertices.back().u+=.5f;
+    check(&display.sample(model,.5f)==&model,"Blended across different texture coordinates");
+    vertices.back()=saved;
+    display.beforePublish(model,false);
+    check(&display.sample(model,.5f)==&model,"Blended into a missing road query");
+    display.beforePublish(model,true);
+    check(&display.sample(model,.5f)==&model,"Blended out of a missing road query");
+    display.beforePublish(model,true);display.reset();
+    check(&display.sample(model,.5f)==&model,"Reset retained stale beam geometry");
+    display.beforePublish(model,true);
+    check(&display.sample(model,.5f)==&model,"First publication after toggle must snap");
+}
 void pixel(std::uint32_t actual,Color expected){
     const std::array<float,3> channels{expected.b,expected.g,expected.r};
     for(unsigned channel=0;channel<3;++channel){const auto wanted=int(std::lround(std::clamp(channels[channel],0.f,1.f)*255));
@@ -29,6 +65,7 @@ int main(int argc,char**argv)try{
     const auto&chunk=bank.chunks[7];check(chunk.index==7&&chunk.batches.size()==1,"Source chunk7 identity");const auto&batch=chunk.batches[0];
     check(batch.ich[0]==0x8a00071e&&batch.ich[1]==0x93800000&&batch.ich[2]==0x4489a464&&batch.ich[6]==0x4a,"Actual projected PCW/ISP/TSP/VUR words");
     check(batch.material[2]==0x222&&batch.material[9]==0&&batch.vertices.size()==12&&batch.indices.size()==24,"Actual projected noLight/texture0/twelve-vertex strip");
+    checkInterpolation(chunk);
     const auto actualTextures=NativeTextureBank::load(root/"data/original_assets/headlight_projection/textures/textures.idastex");
     check(actualTextures.size()==2&&!actualTextures.at(0).argb.empty(),"Actual source texture0 bank");
     const auto directory=std::filesystem::temp_directory_path()/("idas3-projected-material-"+std::to_string(GetCurrentProcessId()));

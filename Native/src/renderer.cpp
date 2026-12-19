@@ -56,9 +56,21 @@ void rebuildObjectMesh(const NativeModel& model,const NativeAssembly& next,Nativ
     // Reuse both buffers: allocating the replacement on every update costs
     // more than the transforms saved when the visibility window moves.
     std::unordered_multimap<std::size_t,std::size_t> lookup;
-    if(offsets.size()==previous.instances.size()+1)
+    if(offsets.size()==previous.instances.size()+1){
+        lookup.reserve(previous.instances.size());
         for(std::size_t i=0;i<previous.instances.size();++i)lookup.emplace(instanceKey(previous.instances[i]),i);
-    rebuilt.vertices.clear();rebuilt.ranges.clear();rebuilt.vertices.reserve(mesh.vertices.size());rebuilt.ranges.reserve(mesh.ranges.size());
+    }
+    // The expanded mesh emits one vertex per source index. Reserve while
+    // scratch is empty: growing late in a larger sector copies the whole
+    // partially built window. Allow small changes in the next tree window.
+    rebuilt.vertices.clear();rebuilt.ranges.clear();
+    std::size_t vertexCount=0;
+    for(const auto& instance:next.instances)
+        for(const auto& batch:model.chunks.at(instance.chunk).batches)
+            vertexCount+=batch.indices.size();
+    if(vertexCount>rebuilt.vertices.capacity())
+        rebuilt.vertices.reserve(vertexCount+std::min<std::size_t>(vertexCount/8,16384));
+    rebuilt.ranges.reserve(mesh.ranges.size());
     std::vector<std::size_t> boundaries;boundaries.reserve(next.instances.size()+1);boundaries.push_back(0);
     NativeAssembly single;single.instances.resize(1);
     // Sector changes often retain long runs of consecutive placements. Copy
@@ -152,12 +164,26 @@ void CourseMeshCache::appendWithInsertions(Mesh& destination,const NativeModel& 
             else destination.vertices.insert(destination.vertices.end(),mesh_.vertices.begin()+begin,mesh_.vertices.begin()+end);
         }
     };
+    // Optional lamp/billboard groups may precede the much larger moving
+    // tree window, then disappear at a sector boundary. Assign cache slots
+    // by kind, keeping ordinary placements first so shrinking the vector
+    // cannot destroy their buffers. Submission retains the original order.
+    const auto isBillboard=[](const NativeAssemblyInsertion& item){
+        return !item.assembly.instances.empty()&&item.assembly.instances.front().billboard;
+    };
+    std::size_t objectSlot=0,billboardSlot=0,replacementSlot=0;
+    for(const auto& item:insertions){
+        if(item.replaceCount)continue;
+        ++replacementSlot;
+        if(!isBillboard(item))++billboardSlot;
+    }
     objectMeshes_.resize(insertions.size());std::size_t cursor=0;
-    for(std::size_t i=0;i<insertions.size();++i){const auto& addition=insertions[i];
+    for(const auto& addition:insertions){
         if(addition.before<cursor||addition.before>assembly.instances.size()||addition.replaceCount>assembly.instances.size()-addition.before)
             throw std::runtime_error("Original scenery insertion outside static assembly");
         appendSlice(instanceVertices_[cursor],instanceVertices_[addition.before]);
-        auto& cached=objectMeshes_[i];
+        const auto slot=addition.replaceCount?replacementSlot++:isBillboard(addition)?billboardSlot++:objectSlot++;
+        auto& cached=objectMeshes_[slot];
         if(cached.assembly.instances.size()!=addition.assembly.instances.size()||!std::equal(cached.assembly.instances.begin(),cached.assembly.instances.end(),addition.assembly.instances.begin(),sameInstance))
             rebuildObjectMesh(model,addition.assembly,cached.assembly,cached.mesh,cached.scratch,cached.instanceVertices,courseGeometry);
         destination.append(cached.mesh);cursor=addition.before+addition.replaceCount;

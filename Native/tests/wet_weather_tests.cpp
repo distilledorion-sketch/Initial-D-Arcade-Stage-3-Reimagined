@@ -3,10 +3,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <source_location>
 #include <vector>
 using namespace idas3;
 static unsigned checks=0;
-static void check(bool ok){++checks;if(!ok){std::fprintf(stderr,"FAIL %u\n",checks);std::exit(1);}}
+static void check(bool ok,std::source_location where=std::source_location::current()){
+    ++checks;if(!ok){std::fprintf(stderr,"FAIL %u at line %u\n",checks,where.line());std::exit(1);}
+}
 static std::vector<WetWeather::Quad> trails(WetWeather& weather,Vec3 eye={0,8,-8},unsigned stride=1){
     weather.build(eye,{0,0,2},true,stride);std::vector<WetWeather::Quad> result;
     for(unsigned i=0;i<weather.count;++i)if(weather.quads[i].waterTrail)result.push_back(weather.quads[i]);
@@ -15,7 +18,35 @@ static std::vector<WetWeather::Quad> trails(WetWeather& weather,Vec3 eye={0,8,-8
 static bool sameGeometry(const WetWeather::Quad& a,const WetWeather::Quad& b){
     return length(a.center-b.center)<1e-6f&&length(a.up-b.up)<1e-6f&&length(a.across-b.across)<1e-6f;
 }
+static void fractionalWeather(bool snow){
+    WetWeather field;
+    const std::array<WetWeather::Car,2> empty{};
+    const auto sample=[&](double dt,bool paused=false){
+        field.advance(dt,true,paused,empty,snow);
+        field.build({},{0,0,1},true);
+        check(field.count>0);
+        return field.quads[0].center;
+    };
+    // The first particle stays well clear of the depth cutoff.
+    const auto start=sample(0),half=sample(1./120);
+    check(field.frame()==0&&half.y<start.y);
+    check(length(sample(.2,true)-half)==0);
+    const auto end=sample(1./120);
+    check(field.frame()==1&&length(half-lerp(start,end,.5f))<.0001f);
+    field.reset();
+    check(length(sample(1./60)-end)==0);
+    if(!snow){
+        // The first drop wraps at the third tick. It must fall another
+        // 20 cm before wrapping, never interpolate up through the camera.
+        const auto before=sample(1./60),falling=sample(1./120),wrapped=sample(1./120);
+        check(std::abs(falling.y-before.y+.2f)<.0001f&&wrapped.y>7.f);
+    }
+    sample(1./120);
+    field.advance(0,false,false,empty,snow);
+    check(length(sample(0)-start)==0);
+}
 int main(){
+    fractionalWeather(false);fractionalWeather(true);
     WetWeather w;std::array<WetWeather::Car,2> cars{{
         {{0,0,0},0,30,true,{{{-.72f,0,-1.25f},{.72f,0,-1.25f}}},true},
         {{3,0,5},0,35,true,{{{2.28f,0,3.75f},{3.72f,0,3.75f}}},true}}};
@@ -126,6 +157,21 @@ int main(){
         if(q.texture==7){++powder;check(std::abs(q.center.y-4.12f)<1e-4f);}
     }
     check(flakes&&powder==4);
+    {
+        auto fractional=snow;
+        const auto leftPowder=[&](double dt){
+            fractional.advance(dt,true,false,cars,true);fractional.build({0,6,-6},{0,4,2},true);
+            for(unsigned i=0;i<fractional.count;++i){
+                const auto& q=fractional.quads[i];
+                if(q.texture==7&&q.center.x<0)return q;
+            }
+            check(false);return WetWeather::Quad{};
+        };
+        const auto first=leftPowder(0),half=leftPowder(1./120),last=leftPowder(1./120);
+        check(fractional.frame()==4&&fractional.liveSpray()==4);
+        check(half.center.y>first.center.y&&length(half.center-lerp(first.center,last.center,.5f))<1e-5f);
+        check(first.alpha>half.alpha&&half.alpha>last.alpha);
+    }
     const auto snowSnapshot=snow.quads;const auto snowCount=snow.count;
     snow.advance(.25,true,true,cars,true);snow.build({0,6,-6},{0,4,2},true);
     check(snow.count==snowCount&&std::memcmp(snowSnapshot.data(),snow.quads.data(),sizeof(snowSnapshot))==0);

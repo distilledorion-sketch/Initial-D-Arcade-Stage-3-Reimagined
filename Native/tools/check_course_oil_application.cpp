@@ -45,10 +45,15 @@ int main(int argc,char** argv)try{
         app->progress=projection.sample.distance;app->courseLightPathIndex=int(projection.segment);
         const bool expected=scenario<10&&scenario!=2&&scenario!=4&&scenario!=5;
         const auto digest=app->presentedSession().rollbackDigest();
-        Mesh before,after;suppressOilFixture=true;app->scenery(before,app->progress);
-        suppressOilFixture=false;oilCalls=oilDraws=0;app->scenery(after,app->progress);
+        // This fixture overrides oil selection without changing the road
+        // inputs. Force each policy to run, then verify normal reuse.
+        Mesh before,after;suppressOilFixture=true;app->courseInsertions.invalidate();app->scenery(before,app->progress);
+        suppressOilFixture=false;oilCalls=oilDraws=0;app->courseInsertions.invalidate();app->scenery(after,app->progress);
         check(oilCalls==1&&oilDraws==unsigned(expected),"Actual App oil admission differs from race rules");
         check((after.vertices.size()>before.vertices.size())==expected,"Actual App oil geometry missing or added to excluded race");
+        Mesh repeat;app->scenery(repeat,app->progress);
+        check(oilCalls==1&&repeat.vertices.size()==after.vertices.size()&&repeat.ranges.size()==after.ranges.size(),
+            "Repeated App scenery selection missed the cache or changed oil geometry");
         check(app->presentedSession().rollbackDigest()==digest,"Oil drawing changed simulation state");
         if(scenario<4){
             check(app->renderer.loadTextures(app->originalCourseTextures),"Course textures failed");
@@ -77,7 +82,7 @@ int main(int argc,char** argv)try{
             "Active online App changed its oil policy");
         check(app->presentedSession().selection().physics.vehicleMode0C9015E0==previousEnemy,"Online App oil policy changed profile selection");
         const auto projection=app->course.project(oilCenter);app->courseLightPathIndex=int(projection.segment);
-        Mesh scenery;oilCalls=oilDraws=0;app->scenery(scenery,projection.sample.distance);
+        Mesh scenery;oilCalls=oilDraws=0;app->courseInsertions.invalidate();app->scenery(scenery,projection.sample.distance);
         check(oilCalls==1&&oilDraws==1,"Online App lost oil after a saved excluded opponent");
         app->leaveMultiplayer();
     }

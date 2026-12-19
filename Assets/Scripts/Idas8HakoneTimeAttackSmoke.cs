@@ -69,15 +69,20 @@ public sealed class Idas8HakoneTimeAttackSmoke : MonoBehaviour {
         }
         throw new Exception("Imported showcase never reached countdown");
     }
-    IEnumerator SelectImportedRace(){
-        int last=SpecialStage?8:9;
-        for(int stage=6;stage<=last;++stage){
-            if(host.Status.frontendStage!=stage)throw new Exception("Wrong imported menu stage "+stage);
+    IEnumerator SelectImportedRace(bool wetRetry=false){
+        // The MODS tab and its picker share the Course stage. Advance from
+        // the tab through track, direction, surface, optional time and Start.
+        int confirmations=SpecialStage?5:6;
+        for(int i=0;i<confirmations;i++){
+            if(host.Status.frontendStage!=6)throw new Exception("Left the MODS picker early at input "+i);
+            if(wetRetry&&i==3){
+                yield return Capture("enna-weather-dry");
+                yield return Key(39);yield return Frames(3);yield return Capture("enna-weather-wet");
+            }
             yield return Key(13);
-            if(stage<last)yield return Until(()=>host.Status.frontendStage!=stage,120,"Imported selection transition");
-            else yield return Until(()=>(host.Status.flags&16385u)==16384u,600,"Imported menu launches race");
             yield return Frames(3);
         }
+        yield return Until(()=>(host.Status.flags&16385u)==16384u,600,"Imported menu launches race");
         yield return Until(()=>(host.Status.flags&1024u)==0,600,"Imported loading complete");
     }
     IEnumerator Run(){
@@ -115,21 +120,8 @@ public sealed class Idas8HakoneTimeAttackSmoke : MonoBehaviour {
         }
         yield return Key(13);
         yield return Until(()=>(host.Status.flags&1u)!=0,150,"Continue returns to course menu");yield return Frames(20);yield return Capture("hakone-saved-records");
-        int lastStage=SpecialStage?8:9;
-        for(int stage=6;stage<=lastStage;stage++){
-            if(host.Status.frontendStage!=stage)throw new Exception("Unexpected retry menu stage");
-            if(SpecialStage&&stage==8){
-                yield return Capture("enna-weather-dry");
-                yield return Key(39);yield return Frames(3);yield return Capture("enna-weather-wet");
-            }
-            yield return Key(13);
-            if(stage<lastStage)yield return Until(()=>host.Status.frontendStage!=stage,120,"Retry selection transition");
-            else yield return Until(()=>(host.Status.flags&16385u)==16384u,600,"Menu relaunches Hakone");
-            yield return Frames(3);
-        }
-        // Artwork now lasts 3 seconds, fades for .5, then holds black for 2.
-        // Keep a bounded wait longer than that authored 330-frame sequence.
-        yield return Until(()=>(host.Status.flags&1024u)==0,600,"Loading completes");yield return Frames(20);yield return Capture("hakone-race-intro");
+        yield return SelectImportedRace(SpecialStage);
+        yield return Frames(20);yield return Capture("hakone-race-intro");
         if(IntroCameraCheck)yield return CheckIntroCamera("retry");
         accelerate=true;for(int i=0;i<1800&&host.Status.speedMetresPerSecond<=2;i++)yield return null;yield return Capture("hakone-live-record-hud");if(host.Status.speedMetresPerSecond<=2)throw new Exception("Relaunch state: "+JsonUtility.ToJson(host.Status));
         if(SpecialStage){

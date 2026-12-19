@@ -35,6 +35,7 @@
 #include "original_offline_finish_presentation.h"
 #include "chase_camera.h"
 #include "original_chase_camera.h"
+#include "race_camera_interpolation.h"
 #include "race_camera_clearance.h"
 #include "car_shadow.h"
 #include "driving_effects.h"
@@ -63,7 +64,7 @@
 #include "original_car_dimensions.h"
 #include "original_car_body_position.h"
 #include "original_battle_profile.h"
-#include "original_course_oil.h"
+#include "course_insertion_cache.h"
 #include "original_battle_metrics.h"
 #include "original_legend_progress.h"
 #include "original_bunta_setup.h"
@@ -97,9 +98,6 @@
 #include "original_driver_entry_route.h"
 #include "course_scene_catalog.h"
 #include "original_course_crows.h"
-#include "original_course_objects.h"
-#include "original_course_animation.h"
-#include "original_course_billboards.h"
 #include "original_course_light_path.h"
 #include "original_headlight_presentation.h"
 #include "original_rival_light_request.h"
@@ -619,8 +617,7 @@ struct App {
     float projectedLightPriorAdvantage=0;
     CourseMeshCache courseMeshCache;
     std::optional<OriginalCourseCrows> courseCrows;
-    std::optional<OriginalCourseObjects> courseObjects;
-    std::optional<OriginalCourseBillboards> courseBillboards;
+    CourseInsertionCache courseInsertions;
     OriginalCourseAnimation courseAnimation;
     std::uint32_t crowTextureBase=0;
     Mesh raceMesh;
@@ -658,10 +655,12 @@ struct App {
     OriginalChaseFrame previousCameraFrame;
     OriginalChaseCamera bumperCamera;
     OriginalChaseFrame previousBumperFrame;
+    RaceCameraTurn frontTurn,rearTurn;
     OriginalDrivingView drivingView=OriginalDrivingView::Bumper;
     int cameraFovPercent=100;
     void setDrivingView(OriginalDrivingView view){
         if(drivingView==view)return;
+        frontTurn.reset();
         drivingView=view;
         if(originalHandling){
             auto& selected=view==OriginalDrivingView::Chase?originalCamera:bumperCamera;
@@ -671,6 +670,7 @@ struct App {
         previousChaseBlend=chaseBlend=view==OriginalDrivingView::Chase?1.f:0.f;
     }
     void cycleDrivingView(){
+        frontTurn.reset();
         const bool toChase=drivingView==OriginalDrivingView::Bumper;
         if(originalHandling){
             auto& next=toChase?originalCamera:bumperCamera;
@@ -781,8 +781,12 @@ struct App {
         try{finishWrite=std::async(std::launch::async,save);}
         catch(const std::system_error&){applyFinishSave(save());}
     }
+    float racePresentationAlpha()const{
+        if(replayPlaybackActive)return clock.alpha();
+        return clock.presentationAlpha(paused||multiplayer.waiting||authorityStalled||multiplayerDisconnected());
+    }
     double personalGhostTick()const{
-        return std::max(0.,double(race.ticks)-(paused||race.phase!=RacePhase::Running?0.:1.-clock.alpha()));
+        return std::max(0.,double(race.ticks)-(paused||race.phase!=RacePhase::Running?0.:1.-racePresentationAlpha()));
     }
     void status(std::string s){message=std::move(s);messageSeconds=5;}
     void configureCar(){
@@ -1582,7 +1586,7 @@ struct App {
         if(!advance){previousRival=rivalVehicle;previousRivalPitch=rivalPitch;previousRivalRoll=rivalRoll;previousRivalWheels=rivalWheels;previousRivalBodyWorld=rivalBodyWorld;}
     }
     std::size_t originalSceneryDataBytes()const{
-        std::size_t bytes=courseMeshCache.retainedBytes();
+        std::size_t bytes=courseMeshCache.retainedBytes()+courseInsertions.retainedBytes();
         for(const auto* model:{&originalCourseModel,&originalBackgroundModel}){
             bytes+=model->chunks.capacity()*sizeof(NativeModelChunk);
             for(const auto& chunk:model->chunks){bytes+=chunk.batches.capacity()*sizeof(NativeModelBatch);
@@ -1597,11 +1601,11 @@ struct App {
     void releaseOriginalScenery(){
         // Published scene snapshots own their vertices. Drop unpublished
         // borrowed ranges before releasing the source cache they refer to.
-        raceMesh.ranges.clear();courseMeshCache.clear();
+        raceMesh.ranges.clear();courseMeshCache.clear();courseInsertions={};
         originalCourseModel={};originalBackgroundModel={};
         originalCourseTextures={};originalBackgroundTextures={};
         originalCourseSectors={};courseScene={};
-        courseObjects.reset();courseBillboards.reset();courseCrows.reset();
+        courseCrows.reset();
         weatherShelter={};courseAnimation={};
         courseModelLoaded=hasOriginalScenery=catalogScenery=false;loadedCourse=-1;
         texturesPending=true;
@@ -1616,7 +1620,7 @@ struct App {
             if(!NativeLoadProfile::legacySceneryLifecycle())releaseOriginalScenery();
             if(trace.enabled())trace.bytes("originalData.after-import",originalSceneryDataBytes());
             course=importedCourse->course(reverse);
-            hasOriginalScenery=catalogScenery=false;sceneWet=wet;courseObjects.reset();courseBillboards.reset();courseCrows.reset();
+            hasOriginalScenery=catalogScenery=false;sceneWet=wet;courseInsertions={};courseCrows.reset();
             trackStart=2;trackFinish=course.length;bodyPitch=bodyRoll=previousPitch=previousRoll=0;
             chaseCamera.reset();originalCamera.reset();bumperCamera.reset();configureCar();
             auto spawn=course.sample(trackStart);reset(vehicle,config,spawn.center,std::atan2(spawn.tangent.x,spawn.tangent.z));
@@ -1638,7 +1642,8 @@ struct App {
         trace.mark("course.availability");
         if(hasOriginalScenery!=wantOriginalScenery){hasOriginalScenery=wantOriginalScenery;texturesPending=true;}
         if(hasOriginalScenery&&(!courseModelLoaded||loadedCourse!=courseIndex||loadedNight!=night||loadedReverse!=reverse||loadedWet!=wet||catalogScenery!=wantCatalog||sceneWet!=wantWetScene)){
-          courseMeshCache.invalidate();
+          // Sector arrays can retain their addresses across a scene reload.
+          courseMeshCache.invalidate();courseInsertions={};
           if(wantCatalog){
             courseScene=OriginalCourseScene::load(root,sceneId(),night,reverse,wantWetScene);
             if(courseIndex==7)weatherShelter.build(courseScene.model,courseScene.assemblies());
@@ -1653,13 +1658,14 @@ struct App {
             originalBackgroundTextures=NativeTextureBank::load(night?root/"data/original_assets/courses/k_df/night/background/textures.idastex":root/originalAkinaBackgroundTextures);
             for(int i=0;i<30;i++){std::string name="sector_"+(i<10?std::string("0"):std::string())+std::to_string(i)+".idasasm";originalCourseSectors[i]=NativeAssembly::load(directory/"assembly"/name,originalCourseModel.chunks.size());}
           }
-            courseObjects.reset();
-            courseBillboards.reset();
+            std::optional<OriginalCourseObjects> courseObjects;
+            std::optional<OriginalCourseBillboards> courseBillboards;
             if(wantCatalog&&OriginalCourseObjects::available(root,sceneId(),night,reverse,wantWetScene))
                 courseObjects=OriginalCourseObjects::load(root,sceneId(),night,reverse,wantWetScene,originalCourseModel.chunks.size());
             if(courseObjects)courseObjects->setMinimumDrawDistance(600.f);
             if(wantCatalog&&OriginalCourseBillboards::available(root,sceneId(),night,reverse,wantWetScene))
                 courseBillboards=OriginalCourseBillboards::load(root,sceneId(),night,reverse,wantWetScene,originalCourseModel.chunks.size());
+            courseInsertions=CourseInsertionCache(std::move(courseObjects),std::move(courseBillboards));
             courseModelLoaded=true;loadedCourse=courseIndex;loadedNight=night;loadedReverse=reverse;loadedWet=wet;catalogScenery=wantCatalog;sceneWet=wantWetScene;texturesPending=true;
         }
         courseAnimation.reset(unsigned(courseIndex),night,wantWetScene);
@@ -1814,6 +1820,11 @@ struct App {
         if(bumperInitialized)previousBumperFrame=bumperCamera.frame();
         const auto& bumper=bumperCamera.update(cameraPosition,cameraAngles);
         if(!bumperInitialized)previousBumperFrame=bumper;
+        const bool driving=race.phase==RacePhase::Running&&!vsActive&&!replayPlaybackActive;
+        if(drivingView==OriginalDrivingView::Chase)
+            frontTurn.advance(previousCameraFrame,frame,driving&&initialized);
+        else frontTurn.advance(previousBumperFrame,bumper,driving&&bumperInitialized);
+        rearTurn.advance(previousRearCameraFrame,rearCameraFrame,driving&&initialized);
     }
     HudAnalogSample presentedHudAnalog()const {
         const bool interpolate=active&&!menu&&!paused&&!loadingActive&&!legendVisitActive&&
@@ -1821,7 +1832,7 @@ struct App {
             !multiplayerDisconnected()&&!multiplayer.waiting&&!authorityStalled&&
             (race.phase==RacePhase::Countdown||race.phase==RacePhase::Running);
         return hudAnalogPresentation.sample({previous.tick,previous.speed,previous.rpm},
-            {vehicle.tick,vehicle.speed,vehicle.rpm},clock.alpha(),interpolate);
+            {vehicle.tick,vehicle.speed,vehicle.rpm},racePresentationAlpha(),interpolate);
     }
     std::uint32_t ornamentPresentationFlags()const {
         if(menu||loadingActive||legendVisitActive||preRaceDialogueActive||extraModeVisitActive()||multiplayerDisconnected())return 0;
@@ -2640,6 +2651,7 @@ struct App {
     }
     template<class F> void advanceHostClock(double elapsed,F&& step){
         if(multiplayerDisconnected()){clock.reset();return;}
+        if(!clock.steppedSinceReset||authorityStalled){frontTurn.reset();rearTurn.reset();}
         if(!multiplayer.active){
             // StandBy, PreInit/countdown and GO share the original outer
             // driving owner. Keep its source cadence and fractional time
@@ -2915,11 +2927,11 @@ struct App {
         refresh(playerProjectedHeadlight,replayLights,playerBodyWorld,vehicle.yaw,bodyPitch,bodyRoll);
         refresh(rivalProjectedHeadlight,rivalVisible&&replayRivalLights,rivalBodyWorld,rivalVehicle.yaw,rivalPitch,rivalRoll);
     }
-    void appendProjectedHeadlights(Mesh& mesh){
-        const auto append=[&](const OriginalHeadlightPresentation& light,unsigned viewMask){
+    void appendProjectedHeadlights(Mesh& mesh,float alpha=1.f){
+        const auto append=[&](OriginalHeadlightPresentation& light,unsigned viewMask){
             if(!light.enabled())return;
             const auto begin=mesh.ranges.size();
-            mesh.originalWorldChunk(light.model(),0,projectedHeadlightTextureBase);
+            mesh.originalWorldChunk(light.renderModel(alpha),0,projectedHeadlightTextureBase);
             for(auto i=begin;i<mesh.ranges.size();++i){mesh.ranges[i].emissive=true;mesh.ranges[i].viewMask=viewMask;}
         };
         append(playerProjectedHeadlight,1);if(rivalVisible)append(rivalProjectedHeadlight,3);
@@ -3457,10 +3469,8 @@ struct App {
     void scenery(Mesh& mesh,float at){
         if(importedCourse)return;
         if(hasOriginalScenery){
-            const auto routeIndex=course.sample(at).segmentIndex;
-            auto sourceIndex=routeIndex;
-            if(course.reversed)sourceIndex=course.points.size()-1-sourceIndex;
-            Vec3 objectReference=course.points.at(routeIndex);
+            std::size_t sourceIndex;
+            Vec3 objectReference;
             if(!menu&&originalHandling&&!(replayPlaybackActive&&replayCameraMode==4)){
                 // The source course owner receives a driving-cell index once
                 // per fixed tick. Its reverse sector cell is N-2-i, whereas
@@ -3469,26 +3479,16 @@ struct App {
                 const int ownerIndex=(courseLightPathIndex%period+period)%period;
                 sourceIndex=std::size_t(course.reversed?period-1-ownerIndex:ownerIndex);
                 objectReference=originalCourseLightReference(course.points,courseLightPathIndex);
+            }else{
+                const auto routeIndex=course.sample(at).segmentIndex;
+                sourceIndex=course.reversed?course.points.size()-1-routeIndex:routeIndex;
+                objectReference=course.points.at(routeIndex);
             }
             const auto& assembly=catalogScenery?courseScene.assemblyForPathIndex(sourceIndex):originalCourseSectors.at(akinaSectorForPathIndex(sourceIndex));
-            std::vector<NativeAssemblyInsertion> insertions;
-            if(courseBillboards)insertions=courseBillboards->insertionsForPathIndex(sourceIndex,assembly.instances.size());
-            if(courseObjects){
-                auto trees=courseObjects->insertionsForPathIndex(sourceIndex,objectReference,assembly.instances.size());
-                insertions.insert(insertions.end(),std::make_move_iterator(trees.begin()),std::make_move_iterator(trees.end()));
-            }
             const unsigned oilOpponent=originalHandling&&presentedSession().ready()?presentedSession().parameters().road.mode0C9015E0:
                 bunta?31u:battle?battleProfile.u(24):0u;
-            if(auto oil=originalCourseOilInsertion(assembly,unsigned(courseIndex),night,wet,oilOpponent))
-                insertions.insert(insertions.begin(),std::move(*oil));
-            if(courseAnimation.active()&&courseLightFsca){
-                for(std::size_t i=0;i<assembly.instances.size();++i)if(assembly.instances[i].chunk==courseAnimation.chunk()){
-                    NativeAssemblyInsertion replacement;replacement.before=i;replacement.replaceCount=1;
-                    replacement.assembly.instances.push_back(assembly.instances[i]);courseAnimation.apply(replacement.assembly,*courseLightFsca);
-                    insertions.push_back(std::move(replacement));
-                }
-            }
-            std::stable_sort(insertions.begin(),insertions.end(),[](const auto& a,const auto& b){return a.before==b.before?a.replaceCount<b.replaceCount:a.before<b.before;});
+            const auto& insertions=courseInsertions.select(assembly,sourceIndex,objectReference,courseAnimation,
+                courseLightFsca,CourseInsertionCache::Oil{unsigned(courseIndex),night,wet,oilOpponent});
             courseMeshCache.appendWithInsertions(mesh,originalCourseModel,assembly,insertions);
             return;
         }
@@ -4057,19 +4057,8 @@ struct App {
             const int index=(frame.pathIndex%period+period)%period;
             const auto sourceIndex=std::size_t(course.reversed?period-1-index:index);
             const auto& assembly=catalogScenery?courseScene.assemblyForPathIndex(sourceIndex):originalCourseSectors.at(akinaSectorForPathIndex(sourceIndex));
-            std::vector<NativeAssemblyInsertion> insertions;
-            if(courseBillboards)insertions=courseBillboards->insertionsForPathIndex(sourceIndex,assembly.instances.size());
-            if(courseObjects){auto trees=courseObjects->insertionsForPathIndex(sourceIndex,
-                originalCourseLightReference(course.points,frame.pathIndex),assembly.instances.size());
-                insertions.insert(insertions.end(),std::make_move_iterator(trees.begin()),std::make_move_iterator(trees.end()));}
-            if(endingCourseAnimation.active()&&courseLightFsca){
-                for(std::size_t i=0;i<assembly.instances.size();++i)if(assembly.instances[i].chunk==endingCourseAnimation.chunk()){
-                    NativeAssemblyInsertion replacement;replacement.before=i;replacement.replaceCount=1;
-                    replacement.assembly.instances.push_back(assembly.instances[i]);endingCourseAnimation.apply(replacement.assembly,*courseLightFsca);
-                    insertions.push_back(std::move(replacement));
-                }
-            }
-            std::stable_sort(insertions.begin(),insertions.end(),[](const auto& a,const auto& b){return a.before==b.before?a.replaceCount<b.replaceCount:a.before<b.before;});
+            const auto& insertions=courseInsertions.select(assembly,sourceIndex,
+                originalCourseLightReference(course.points,frame.pathIndex),endingCourseAnimation,courseLightFsca);
             courseMeshCache.appendWithInsertions(mesh,originalCourseModel,assembly,insertions,true);
             for(auto&range:mesh.ranges)range.courseLighting=true;
             unsigned base=unsigned(originalCourseTextures.size()+originalBackgroundTextures.size());
@@ -4681,7 +4670,7 @@ struct App {
             if(!renderer.loadTextures(headlightGlare.textures,true))return false;
             texturesPending=false;menuTexturesLoaded=false;
         }
-        const float alpha=clock.alpha();VehicleState drawCar=vehicle;drawCar.position=lerp(previous.position,vehicle.position,alpha);drawCar.yaw=lerpAngle(previous.yaw,vehicle.yaw,alpha);
+        const float alpha=racePresentationAlpha();VehicleState drawCar=vehicle;drawCar.position=lerp(previous.position,vehicle.position,alpha);drawCar.yaw=lerpAngle(previous.yaw,vehicle.yaw,alpha);
         if(menu||paused||race.phase==RacePhase::Finished)drawCar=vehicle;
         if(importedCourse&&!replayPlaybackActive&&importedRoadPresentation.ready())
             drawCar.position=menu||paused||race.phase==RacePhase::Finished?importedRoadPresentation.position():lerp(previousImportedActor,importedRoadPresentation.position(),alpha);
@@ -4718,8 +4707,9 @@ struct App {
             const auto& current=chase?originalCamera.frame():bumperCamera.frame();
             chaseFraction=prior.chaseFraction+(current.chaseFraction-prior.chaseFraction)*a;
             camera=lerp(prior.eye,current.eye,a);
-            target=lerp(prior.target,current.target,a);
-            renderer.cameraUp=normalized(lerp(prior.up,current.up,a));
+            const float turn=frontTurn.offset(a);
+            target=interpolatedRaceCameraTarget(camera,prior,current,a,turn);
+            renderer.cameraUp=rotateRaceCameraYaw(normalized(lerp(prior.up,current.up,a)),turn);
             renderer.verticalFieldOfView=prior.verticalFieldOfView+(current.verticalFieldOfView-prior.verticalFieldOfView)*a;
             // Preserve the original vertical FOV and follow transform while
             // matching the window aspect, so wider views reveal more road
@@ -4794,7 +4784,10 @@ struct App {
         mesh.unlitRivalDistance=0;
         static const bool copyCourseBaseline=std::getenv("IDAS3_COPY_COURSE_BASELINE")!=nullptr;
         mesh.borrowCachedGeometry=renderer.sceneCapture()!=nullptr&&!copyCourseBaseline;
-        if(originalHandling)appendProjectedHeadlights(mesh);
+        if(originalHandling){
+            const bool liveBeam=!replayPlaybackActive&&!vsActive&&!menu&&race.phase==RacePhase::Running;
+            appendProjectedHeadlights(mesh,liveBeam?poseAlpha:1.f);
+        }
         const auto courseRangeBegin=mesh.ranges.size();
         if(hasOriginalScenery){
             NativeAssembly background;if(catalogScenery)background=courseScene.backgroundAssembly(camera);else background.instances.push_back(originalAkinaBackgroundInstance(camera));
@@ -5065,8 +5058,9 @@ struct App {
         if(state.rearView){
             rearView=rearCameraFrame;
             rearView->eye=lerp(previousRearCameraFrame.eye,rearCameraFrame.eye,poseAlpha);
-            rearView->target=lerp(previousRearCameraFrame.target,rearCameraFrame.target,poseAlpha);
-            rearView->up=normalized(lerp(previousRearCameraFrame.up,rearCameraFrame.up,poseAlpha));
+            const float turn=replayPlaybackActive?0.f:rearTurn.offset(poseAlpha);
+            rearView->target=interpolatedRaceCameraTarget(rearView->eye,previousRearCameraFrame,rearCameraFrame,poseAlpha,turn);
+            rearView->up=rotateRaceCameraYaw(normalized(lerp(previousRearCameraFrame.up,rearCameraFrame.up,poseAlpha)),turn);
             if(protectDrivingCamera)
                 rivalCameraBounds.protect(rearView->eye,rearView->target,rearView->nearClip,rearView->verticalFieldOfView,5.f,
                     rivalBodyAtFrame,rivalYawAtFrame,rivalAnglesAtFrame.pitch,rivalAnglesAtFrame.roll);

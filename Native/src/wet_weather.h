@@ -18,12 +18,15 @@ public:
         std::array<Vec3,2> rearNormals{{{0,1,0},{0,1,0}}};
     };
     struct Spray { Vec3 position{},velocity{},direction{};float age=0,life=0,size=0,extent=0;Vec3 normal{0,1,0}; };
-    struct Quad { Vec3 center{},across{},up{};float alpha=0;unsigned texture=0;bool waterTrail=false; };
+    struct Quad {
+        Vec3 center{},across{},up{};float alpha=0;unsigned texture=0;bool waterTrail=false;
+        std::uint8_t padding[3]{}; // Keep replay/pause comparisons byte-stable.
+    };
     std::array<Quad,rainCount+sprayCapacity> quads{};
     unsigned count=0;
     void reset(){*this=WetWeather{};}
     void advance(double dt,bool enabled,bool paused,const std::array<Car,2>& cars,bool snow=false) {
-        if(!enabled){if(ticks||count)reset();return;}
+        if(!enabled){if(ticks||count||remainder!=0)reset();return;}
         if(snowMode!=snow){reset();snowMode=snow;}
         if(paused||!std::isfinite(dt))return;
         remainder+=std::clamp(dt,0.,.25);
@@ -97,8 +100,11 @@ public:
         auto horizontal=normalized(cross(view,{0,1,0}));
         if(std::abs(view.y)>.99f)horizontal={1,0,0};
         const auto vertical=normalized(cross(horizontal,view));
-        
-        const float time=float(ticks%36000)/60.f;
+        // Evaluate motion before wrapping the field. Blending two wrapped
+        // positions would send a flake across the whole view on respawn.
+        // Ignore the same roundoff as the fixed-step boundary in advance().
+        const float substep=remainder>1e-9?float(remainder):0.f;
+        const float time=float(ticks%36000)/60.f+substep;
         // A periodic world-space field follows the camera's visible volume.
         // Camera translation doesn't drag the drops along with the car.
         // Keep the rear hemisphere too: the mirror renders these same ranges.
@@ -130,16 +136,28 @@ public:
         }
         // Sort the small spray pool back-to-front; rain and spray each batch
         // into one range, so there is no per-particle object/material cost.
-        std::array<unsigned,sprayCapacity> order{};unsigned active=0;
+        std::array<unsigned,sprayCapacity> order{};
+        std::array<float,sprayCapacity> depth;
+        unsigned active=0;
+        // Powder travels at its current velocity until the next drag and
+        // gravity update. Water trails stay attached to their road contacts.
+        const auto displayedPosition=[&](const Spray& p){
+            return snowMode&&substep>0?p.position+p.velocity*substep:p.position;
+        };
         // Keep complete left/right wheel pairs when reducing the trail pool.
-        for(unsigned i=0;i<sprayCapacity;++i)if((i/2)%stride==0&&spray[i].life>0)order[active++]=i;
-        std::sort(order.begin(),order.begin()+active,[&](unsigned a,unsigned b){return dot(spray[a].position-eye,view)>dot(spray[b].position-eye,view);});
+        for(unsigned i=0;i<sprayCapacity;++i)if((i/2)%stride==0&&spray[i].life>0){
+            order[active++]=i;
+            depth[i]=dot(displayedPosition(spray[i])-eye,view);
+        }
+        std::sort(order.begin(),order.begin()+active,[&](unsigned a,unsigned b){return depth[a]>depth[b];});
         for(unsigned j=0;j<active;++j) {
-            const auto& p=spray[order[j]];const float t=p.age/p.life;
-            if(length(p.position-eye)<.6f)continue;
+            const auto& p=spray[order[j]];
+            const auto center=displayedPosition(p);
+            const float t=std::min(1.f,(p.age+substep)/p.life);
+            if(length(center-eye)<.6f)continue;
             if(snowMode){
                 const float powderSize=p.size*(1.f+t*1.8f);
-                quads[count++]={p.position,horizontal*powderSize,vertical*powderSize,.65f*(1.f-t),7};
+                quads[count++]={center,horizontal*powderSize,vertical*powderSize,.65f*(1.f-t),7};
                 continue;
             }
             // The whole rainmark lies on the sampled tire contact plane. Its

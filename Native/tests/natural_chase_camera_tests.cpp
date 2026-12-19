@@ -1,4 +1,6 @@
 #include "natural_chase_camera.h"
+#include "race_camera_interpolation.h"
+#include "race_camera_clearance.h"
 #include <array>
 #include <iostream>
 #include <limits>
@@ -10,6 +12,78 @@ unsigned checks=0;
 void require(bool value,const char* text){++checks;if(!value)throw std::runtime_error(text);}
 bool close(float a,float b,float tolerance=1e-5f){return std::abs(a-b)<=tolerance;}
 bool close(Vec3 a,Vec3 b,float tolerance=1e-5f){return length(a-b)<=tolerance;}
+void checkRaceCameraInterpolation(){
+    // An independently rounded one-metre target loses orientation precision
+    // in a distant corner. Cover fractional frames, both signs of Z, a
+    // pitched turn through the yaw wrap and the near-car clearance lift.
+    const Vec3 a{8464.35f,140.15f,-7021.27f},b=a+Vec3{.28f,.035f,.79f};
+    const auto axis=[](float yaw,float pitch){
+        return Vec3{std::sin(yaw)*std::cos(pitch),-std::sin(pitch),std::cos(yaw)*std::cos(pitch)};
+    };
+    const Vec3 from=axis(pi-.011f,.128f),to=axis(-pi+.021f,.134f);
+    const auto pose=[](auto& frame,Vec3 eye,Vec3 z,float sign){
+        frame.eye=eye;frame.target=eye+z*sign;
+        auto& m=frame.cameraWorld.elements;m[8]=z.x;m[9]=z.y;m[10]=z.z;
+    };
+    const auto check=[&](auto prior,auto current,float sign){
+        pose(prior,a,from,sign);pose(current,b,to,sign);
+        float worst=0,legacyWorst=0;
+        for(int i=0;i<=64;++i){
+            const float alpha=float(i)/64.f;
+            Vec3 eye=lerp(a,b,alpha);
+            auto target=interpolatedRaceCameraTarget(eye,prior,current,alpha);
+            const auto expected=normalized(from*(1.f-alpha)+to*alpha)*sign;
+            worst=std::max(worst,length(normalized(target-eye)-expected));
+            legacyWorst=std::max(legacyWorst,length(normalized(lerp(prior.target,current.target,alpha)-eye)-expected));
+            const RaceCameraBodyBounds bounds{{-1,0,-2},{1,1.5f,2}};
+            float nearClip=.2f;
+            bounds.protect(eye,target,nearClip,1.07f,2.f,eye,0,0,0);
+            require(eye.y>a.y+1.f&&nearClip>0&&close(normalized(target-eye),expected,.000015f),
+                    "Car clearance changed the projected direction");
+        }
+        require(worst<.000015f&&worst*20.f<legacyWorst,"Distant camera direction lost precision");
+        pose(current,b,-from,sign);
+        const auto eye=lerp(a,b,.5f);
+        require(close(normalized(interpolatedRaceCameraTarget(eye,prior,current,.5f)-eye),-from*sign,.000015f),
+                "Opposite directions produced an invalid view");
+        RaceCameraTurn turn;
+        auto step=[&](float x,float y,bool continuous=true){
+            pose(prior,a,axis(x,.06f),sign);
+            pose(current,b,axis(y,.06f),sign);
+            turn.advance(prior,current,continuous);
+        };
+        step(pi-.006f,pi-.002f);
+        require(turn.offset(.5f)==0,"Uninitialized turn history changed the first interval");
+        step(pi-.002f,-pi+.008f);
+        require(close(turn.offset(.5f),-.00075f,1.e-6f),"Camera lost angular acceleration at the yaw seam");
+        require(turn.offset(0)==0&&turn.offset(1)==0,"Source camera endpoint moved");
+        step(-pi+.008f,-pi+.018f);
+        require(close(turn.offset(.5f),0,1.e-6f),"Constant-speed camera rotation changed");
+        for(float yaw:{-.001f,.002f,0.f,.012f,-.02f,.031f}){
+            step(0,yaw);
+            float last=0;
+            for(int i=0;i<=64;++i){
+                const float t=i/64.f;
+                auto v=normalized(interpolatedRaceCameraTarget({},prior,current,t,turn.offset(t)))*sign;
+                float angle=std::atan2(v.x,v.z);
+                require(angle>=std::min(0.f,yaw)-1.e-6f&&angle<=std::max(0.f,yaw)+1.e-6f,
+                        "Camera overshot during countersteering");
+                require((angle-last)*yaw>=-1.e-8f,"Camera reversed between source frames");
+                require(std::abs(turn.offset(t))<=.001001f,"Large steering correction");
+                last=angle;
+            }
+        }
+        step(0,.04f,false);
+        require(!turn.valid&&turn.offset(.5f)==0,"Camera cut retained prior velocity");
+        step(0,.01f);step(.01f,pi);
+        require(!turn.valid,"Snap turn retained prior velocity");
+        step(0,.01f);current.eye=prior.eye+Vec3{0,0,10};
+        turn.advance(prior,current,true);
+        require(!turn.valid,"Teleport retained prior velocity");
+    };
+    check(OriginalChaseFrame{},OriginalChaseFrame{},-1.f);
+    check(OriginalRearViewFrame{},OriginalRearViewFrame{},1.f);
+}
 void finite(const NaturalChaseFrame& frame){
     for(float value:{frame.eye.x,frame.eye.y,frame.eye.z,frame.target.x,frame.target.y,frame.target.z,frame.verticalFieldOfView})
         require(std::isfinite(value),"Camera produced a non-finite frame");
@@ -43,6 +117,7 @@ std::array<NaturalChaseFrame,12> run(unsigned rate){
 
 int main()try{
     using namespace idas3;
+    checkRaceCameraInterpolation();
     NaturalChaseCamera camera;
     require(!camera.ready(),"Camera starts initialized");
     const auto parked=camera.update({10,2,30},0,0,0,0);

@@ -33,6 +33,26 @@ int main(int argc,char** argv)try{
     e.advance(.1,true,true,cars,materials);check(std::memcmp(at60.data(),e.leaves().data(),sizeof(at60))==0,"Pause advanced leaves");
     Mesh leaves;e.appendLeaves(leaves,0);e.appendLeaves(leaves,0);
     check(std::memcmp(at60.data(),e.leaves().data(),sizeof(at60))==0,"Rendering advanced leaves");
+    {
+        // Begin with a full pool so the next step wraps emitter slots. The
+        // intermediate draw must move existing leaves without recycling any.
+        const auto draw=[&](){Mesh m;e.appendLeaves(m,0);return m;};
+        const auto start=draw();
+        e.advance(1./120,true,false,cars,materials);const auto half=draw();
+        check(half.vertices.size()==start.vertices.size()&&!half.vertices.empty(),"Half-step changed the active leaf set");
+        check(std::memcmp(at60.data(),e.leaves().data(),sizeof(at60))==0,"Half-step advanced simulation");
+        check(length(half.vertices.front().position-start.vertices.front().position)>.0001f,"Leaf pose held between ticks");
+        e.advance(.1,true,true,cars,materials);const auto paused=draw();
+        check(paused.vertices.size()==half.vertices.size()&&
+              !std::memcmp(half.vertices.data(),paused.vertices.data(),half.vertices.size()*sizeof(Vertex)),"Paused fractional leaves moved");
+        e.advance(1./120,true,false,cars,materials);const auto end=draw();
+        const auto endState=e.leaves();
+        e.reset();for(unsigned i=0;i<61;++i)e.advance(1./60,true,false,cars,materials);
+        const auto reference=draw();
+        check(!std::memcmp(endState.data(),e.leaves().data(),sizeof(endState)),"Leaf pool changed across fractional draws");
+        check(reference.vertices.size()==end.vertices.size()&&
+              !std::memcmp(reference.vertices.data(),end.vertices.data(),end.vertices.size()*sizeof(Vertex)),"Full-tick leaf geometry changed");
+    }
     materials={};for(unsigned i=0;i<91;++i)e.advance(1./60,true,false,cars,materials);
     check(e.leafCount()==0,"Leaves never expired");
     materials[0].fill(1);e.advance(1./60,true,false,cars,materials);cars[0].position={100,0,0};materials={};e.advance(1./60,true,false,cars,materials);

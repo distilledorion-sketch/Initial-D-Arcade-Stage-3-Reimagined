@@ -27,6 +27,30 @@ OriginalAudioDspProgram passThrough(){
 }
 void focused(){
     std::array<std::int32_t,16> in{};
+    // An unused Y latch forces the general interpreter without changing any
+    // result. Compare the fixed-coefficient path across a ring wrap, memory
+    // feedback, negative products, clipping and simultaneous reads/writes.
+    {
+        auto fixed=passThrough();
+        fixed.ringLengthWords=8192;
+        fixed.effectRoutes[0]=0x0f01;
+        fixed.instructions[1]={0x0100,0,0x6012,0};
+        fixed.instructions[2]={0xfe00,0x2000,2,0};fixed.coefficients[2]=-23576;
+        fixed.instructions[3]={0,0x0040,0x2001,0};
+        fixed.instructions[4]={0,0xa000,1,0};fixed.coefficients[4]=30400;
+        fixed.instructions[5]={0x0102,0x0042,0x1012,0};
+        auto general=fixed;
+        general.instructions[0][2]|=8;
+        OriginalAudioDsp a,b;a.configure(fixed);b.configure(general);
+        std::uint32_t seed=1234567;
+        for(unsigned i=0;i<16384;++i){
+            seed=seed*1664525u+1013904223u;
+            in[0]=std::bit_cast<std::int32_t>(seed);
+            const auto x=a.render(in),y=b.render(in);
+            require(x.effects==y.effects&&x.wet==y.wet,"Fixed DSP sample changed");
+        }
+        require(stateHash(a)==stateHash(b),"Fixed DSP feedback state changed");
+    }
     // One-instruction accumulator output latency, positive and negative clipping.
     auto p=passThrough();p.instructions[0][2]|=0x1100; // old ACC -> EF1
     OriginalAudioDsp dsp;dsp.configure(p);in[0]=0x12340;

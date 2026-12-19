@@ -68,36 +68,52 @@ OriginalCollisionData OriginalCollisionData::load(const std::filesystem::path& s
         if(triangle[i]<0||std::size_t(triangle[i])>=out.vertices.size())throw std::runtime_error("Invalid RCL1 triangle vertex");
     return out;
 }
-float originalCoarseCellDistance(const std::array<std::uint32_t,14>& c,const std::array<float,3>& p){
+namespace {
+float coarsePlaneDistance(const std::array<std::uint32_t,14>& c,const std::array<float,3>& p){
     float distance=asFloat(c[1])*p[1];
     distance=std::fma(asFloat(c[0]),p[0],distance);
     distance=std::fma(asFloat(c[2]),p[2],distance);distance+=asFloat(c[3]);
-    if(0.0f>distance)return distance;
+    return distance;
+}
+bool insideCoarseEdges(const std::array<std::uint32_t,14>& c,const std::array<float,3>& p){
     std::size_t previous=10;
     for(std::size_t vertex=4;vertex<=10;vertex+=3){
         const float prevX=asFloat(c[previous]),prevZ=asFloat(c[previous+2]);
         const float cross=(asFloat(c[vertex+2])-prevZ)*(p[0]-prevX)-
             (asFloat(c[vertex])-prevX)*(p[2]-prevZ);
-        if(0.0f>cross)return asFloat(0xBF800000u);
+        if(0.0f>cross)return false;
         previous=vertex;
     }
-    return distance;
+    return true;
+}
+}
+float originalCoarseCellDistance(const std::array<std::uint32_t,14>& c,const std::array<float,3>& p){
+    const float distance=coarsePlaneDistance(c,p);
+    if(0.0f>distance)return distance;
+    return insideCoarseEdges(c,p)?distance:asFloat(0xBF800000u);
 }
 std::int32_t findOriginalCoarseCell(const OriginalCollisionData& data,std::int32_t hint,const std::array<float,3>& point){
     const auto count=std::int32_t(data.coarseCells.size());
+    // Search only observes the sign of a rejection. Test the footprint first
+    // so off-road candidates in long scans need no plane evaluation. Keep
+    // the exact source arithmetic for every candidate that can be selected.
+    const auto candidateDistance=[&](std::int32_t index){
+        const auto& cell=data.coarseCells[index];
+        return insideCoarseEdges(cell,point)?coarsePlaneDistance(cell,point):-1.f;
+    };
     if(hint<0){
         float closest=asFloat(0x7F7FFFFFu);std::int32_t selected=-1;
-        for(std::int32_t i=0;i<count;++i){const float distance=originalCoarseCellDistance(data.coarseCells[i],point);if(!(0.0f>distance)&&closest>distance){closest=distance;selected=i;}}
+        for(std::int32_t i=0;i<count;++i){const float distance=candidateDistance(i);if(!(0.0f>distance)&&closest>distance){closest=distance;selected=i;}}
         return selected;
     }
     if(hint>=count)throw std::out_of_range("Invalid original coarse-cell hint");
     std::int32_t forward=hint,backward=hint;
     for(;;){
-        if(!(0.0f>originalCoarseCellDistance(data.coarseCells[forward],point)))return forward;
+        if(!(0.0f>candidateDistance(forward)))return forward;
         if(++forward>=count)forward=0;
         if(forward==backward)return -1;
         if(--backward<0)backward=count-1;
-        if(!(0.0f>originalCoarseCellDistance(data.coarseCells[backward],point)))return backward;
+        if(!(0.0f>candidateDistance(backward)))return backward;
         if(forward==backward)return -1;
     }
 }

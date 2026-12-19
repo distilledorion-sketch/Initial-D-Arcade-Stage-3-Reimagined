@@ -29,9 +29,9 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
     int lightingProfile=-1,foliageSamples=-1;
     sealed class Scenery { public Placement source; public MeshFilter filter; public MeshRenderer renderer; public Transform transform; public Vector3 position; public bool tree; public int lod=-2; public Quaternion authoredRotation; }
     readonly List<Scenery> scenery=new List<Scenery>(); Mesh[] sourceMeshes; int[] sourceMaterials;
-    // IDZero's distant trees keep their authored orientation. A whole cell
-    // can keep its current meshes if even its nearest and farthest points
-    // are still within the same LOD hysteresis interval.
+    // A whole cell keeps its meshes if its nearest and farthest points are
+    // still within the same LOD hysteresis interval. Stage 8's distant
+    // billboard trees still need to turn toward the camera within that LOD.
     sealed class TreeCell {
         public readonly List<Scenery> items=new List<Scenery>();
         public Bounds bounds;
@@ -39,6 +39,7 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
     }
     readonly List<TreeCell> treeCells=new List<TreeCell>();
     readonly List<Scenery> individualScenery=new List<Scenery>();
+    Vector3 lastTreeCamera;
     Manifest data; Vector3[][] roads; Material[] materials;
     readonly Dictionary<string,Texture2D> textures=new Dictionary<string,Texture2D>();
     readonly List<Transform> skies=new List<Transform>();
@@ -609,53 +610,67 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
         return distanceSquared/(scale*scale);
     }
     void GroupScenery() {
-        bool dense=IdZero(LoadedCourse)&&!idZeroGeometryBaseline;
         var byPosition=new Dictionary<Vector2Int,TreeCell>();
         foreach(var item in scenery) {
-            if(!dense||!item.tree){individualScenery.Add(item);continue;}
+            if(!item.tree){individualScenery.Add(item);continue;}
             var key=new Vector2Int(Mathf.FloorToInt(item.position.x/96f),Mathf.FloorToInt(item.position.z/96f));
             if(!byPosition.TryGetValue(key,out var cell)){
                 cell=new TreeCell{bounds=new Bounds(item.position,Vector3.zero)};
-                byPosition.Add(key,cell);treeCells.Add(cell);
+                byPosition.Add(key,cell);
             }
             cell.bounds.Encapsulate(item.position);cell.items.Add(item);
         }
-        // Include a generous rounding margin at threshold positions.
-        foreach(var cell in treeCells)cell.bounds.Expand(2f);
+        foreach(var cell in byPosition.Values){
+            // One distance test is cheaper than testing both cell bounds.
+            if(cell.items.Count==1){individualScenery.Add(cell.items[0]);continue;}
+            cell.bounds.Expand(2f); // Conservative rounding margin at LOD boundaries.
+            treeCells.Add(cell);
+        }
     }
     void UpdateScenery(Vector3 cameraPosition) {
         int detail=host.GameOptions?.Current.importedSceneryDetail??0;
-        foreach(var item in individualScenery)UpdateSceneryItem(item,cameraPosition,detail,false);
+        bool dense=IdZero(LoadedCourse)&&!idZeroGeometryBaseline;
+        // Billboard orientation is horizontal. Compare coordinates exactly,
+        // since Vector3 equality would ignore very small camera movements.
+        bool turnTrees=cameraPosition.x!=lastTreeCamera.x||cameraPosition.z!=lastTreeCamera.z;
+        foreach(var item in individualScenery)UpdateSceneryItem(item,cameraPosition,detail,dense);
         foreach(var cell in treeCells){
             int previous=cell.uniformLod;
             if(previous!=-2){
                 float nearest=SceneryDistanceSquared(cell.bounds.SqrDistance(cameraPosition),detail);
                 Vector3 delta=cameraPosition-cell.bounds.center;
                 Vector3 farthest=new Vector3(Mathf.Abs(delta.x),Mathf.Abs(delta.y),Mathf.Abs(delta.z))+cell.bounds.extents;
-                if(TreeLod(nearest,previous,true)==previous&&
-                   TreeLod(SceneryDistanceSquared(farthest.sqrMagnitude,detail),previous,true)==previous)continue;
+                if(TreeLod(nearest,previous,dense)==previous&&
+                   TreeLod(SceneryDistanceSquared(farthest.sqrMagnitude,detail),previous,dense)==previous){
+                    if(turnTrees&&!dense&&previous==2)
+                        foreach(var item in cell.items)FaceCamera(item,cameraPosition);
+                    continue;
+                }
             }
-            int uniform=UpdateSceneryItem(cell.items[0],cameraPosition,detail,true);
+            int uniform=UpdateSceneryItem(cell.items[0],cameraPosition,detail,dense);
             for(int i=1;i<cell.items.Count;i++){
-                if(UpdateSceneryItem(cell.items[i],cameraPosition,detail,true)!=uniform)uniform=-2;
+                if(UpdateSceneryItem(cell.items[i],cameraPosition,detail,dense)!=uniform)uniform=-2;
             }
             cell.uniformLod=uniform;
         }
+        lastTreeCamera=cameraPosition;
+    }
+    static void FaceCamera(Scenery item,Vector3 cameraPosition) {
+        Vector3 facing=cameraPosition-item.position; facing.y=0;
+        if(facing.sqrMagnitude>.01f) item.transform.rotation=Quaternion.LookRotation(facing,Vector3.up);
     }
     int UpdateSceneryItem(Scenery item,Vector3 cameraPosition,int detail,bool denseModels) {
         float d=SceneryDistanceSquared((item.position-cameraPosition).sqrMagnitude,detail);
         bool tree=item.tree;
         int lod=tree?TreeLod(d,item.lod,denseModels):(d<500*500?0:-1);
+        bool billboard=!tree||(!denseModels&&lod==2);
         if(item.lod!=lod) {
             item.lod=lod; item.renderer.enabled=lod>=0;
             if(lod>=0) { int index=item.source.meshes[lod]; item.filter.sharedMesh=sourceMeshes[index]; item.renderer.sharedMaterial=materials[sourceMaterials[index]];
-                if(tree&&!BillboardTree(lod))item.transform.rotation=item.authoredRotation;
+                if(!billboard)item.transform.rotation=item.authoredRotation;
             }
         }
-        if(lod>=0&&(!tree||BillboardTree(lod))) {
-            Vector3 facing=cameraPosition-item.position; facing.y=0;
-            if(facing.sqrMagnitude>.01f) item.transform.rotation=Quaternion.LookRotation(facing,Vector3.up);
-        }
+        if(lod>=0&&billboard)FaceCamera(item,cameraPosition);
         return lod;
     }
 }

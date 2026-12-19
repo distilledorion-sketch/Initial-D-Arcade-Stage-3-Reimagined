@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 // Settings are independent of the pause menu and native race owner. Tests can
@@ -141,11 +142,43 @@ public sealed class Idas3GameOptions
             if(displayChanged){
                 var mode=next.displayMode==0?FullScreenMode.Windowed:
                     next.displayMode==2?FullScreenMode.ExclusiveFullScreen:FullScreenMode.FullScreenWindow;
-                Screen.SetResolution(next.width,next.height,mode);
+                var desktop=Screen.currentResolution;
+                if(mode==FullScreenMode.ExclusiveFullScreen && next.vSync &&
+                    next.width==desktop.width && next.height==desktop.height &&
+                    Math.Abs(desktop.refreshRateRatio.value-next.frameRateLimit)<.5)
+                    Screen.SetResolution(next.width,next.height,mode,desktop.refreshRateRatio);
+                else Screen.SetResolution(next.width,next.height,mode);
             }
         }
     }
     private readonly IPlatform platform;
+    // Screen.SetResolution completes asynchronously. Only request a switch
+    // after several distinct focused frames, then check the resulting mode
+    // after Windows has had time to accept or reject it.
+    internal struct StartupFullscreen
+    {
+        internal enum Step { Wait, Request, Verified, Unavailable }
+        internal bool Pending { get; private set; }
+        internal int Attempts { get; private set; }
+        private int lastFrame,stableFrames,lastMode;
+        private double stableSince;
+        internal void Begin(){this=default;Pending=true;lastFrame=-1;}
+        internal Step Advance(int frame,double now,bool focused,int mode){
+            if(!Pending||frame==lastFrame)return Step.Wait;
+            lastFrame=frame;
+            if(!focused){stableFrames=0;return Step.Wait;}
+            if(stableFrames==0||lastMode!=mode){
+                stableSince=now;lastMode=mode;stableFrames=0;
+            }
+            ++stableFrames;
+            double delay=mode==2?.35:Attempts==0?.45:.85;
+            if(stableFrames<12||now-stableSince<delay)return Step.Wait;
+            if(mode==2){Pending=false;return Step.Verified;}
+            if(Attempts>=3){Pending=false;return Step.Unavailable;}
+            ++Attempts;stableFrames=0;return Step.Request;
+        }
+    }
+    private StartupFullscreen startupFullscreen;
     private Values current,draft,rollback;
     private string file;
     private double confirmationDeadline,lastNow;
@@ -189,11 +222,24 @@ public sealed class Idas3GameOptions
         draft=current.Clone();lastNow=platform.Now;
         // A missing file must not overwrite the host's diagnostic resolution,
         // vSync or frame cap. Normal first-run defaults already match the game.
-        if(loadedSaved){var live=Defaults();platform.Apply(live,current,DisplayChanged(live,current));}
+        CancelStartupFullscreen();
+        if(loadedSaved){
+            var live=Defaults();
+            var initial=current;
+            // A previously exclusive window can still fall back during startup.
+            // Verify it too, without switching a working display out of exclusive.
+            if(platform is UnityPlatform && Application.platform==RuntimePlatform.WindowsPlayer &&
+                current.displayMode==2){
+                if(live.displayMode!=2){initial=current.Clone();initial.displayMode=1;}
+                startupFullscreen.Begin();
+            }
+            platform.Apply(live,initial,DisplayChanged(live,initial));
+        }
         Idas3MenuLocalization.SetLanguage(current.customMenuLanguage);Changed?.Invoke(current);
     }
     public void BeginEdit(){
         EnsureInitialized();
+        CancelStartupFullscreen();
         if(DisplayConfirmationPending)RevertDisplay();
         else{
             // Window resizing and F11 can change the live display without an
@@ -272,6 +318,35 @@ public sealed class Idas3GameOptions
     public void Tick(double now){
         lastNow=now;if(DisplayConfirmationPending&&now>=confirmationDeadline)RevertDisplay();
     }
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
+    private static bool HasDisplayFocus(){
+        // Unity can report logical focus before the launcher hands off the
+        // foreground window. Don't spend any DXGI attempts in that state.
+        if(!Application.isFocused||Screen.width<=0||Screen.height<=0)return false;
+        var foreground=GetForegroundWindow();
+        return foreground!=IntPtr.Zero && GetWindowThreadProcessId(foreground,out uint owner)!=0 &&
+            owner==GetCurrentProcessId();
+    }
+    internal void TickStartupFullscreen(bool inRace){
+        if(!startupFullscreen.Pending)return;
+        if(inRace||current.displayMode!=2||DisplayConfirmationPending){CancelStartupFullscreen();return;}
+        switch(startupFullscreen.Advance(Time.frameCount,platform.Now,HasDisplayFocus(),platform.DisplayMode)){
+            case StartupFullscreen.Step.Request:
+                Debug.Log("IDAS3 requesting exclusive fullscreen, attempt "+startupFullscreen.Attempts);
+                platform.Apply(Defaults(),current,true);
+                break;
+            case StartupFullscreen.Step.Verified:
+                Debug.Log("IDAS3 verified exclusive fullscreen "+Screen.width+"x"+Screen.height+
+                    " at "+Screen.currentResolution.refreshRateRatio.value+" Hz");
+                break;
+            case StartupFullscreen.Step.Unavailable:
+                Debug.LogWarning("IDAS3 exclusive fullscreen unavailable, continuing in "+Screen.fullScreenMode);
+                break;
+        }
+    }
+    internal void CancelStartupFullscreen(){startupFullscreen=default;}
     private void Restore(Values previous){
         var changed=DisplayChanged(current,previous);
         try{platform.Apply(current,previous,changed);}

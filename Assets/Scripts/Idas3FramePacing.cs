@@ -30,11 +30,46 @@ public static class Idas3FramePacing
     private static int limit;
     private static bool installed,highResolution,periodRequested;
     private static Schedule schedule;
+    private static uint refreshFlags;
+    private static double nextRefreshCheck;
+    private static int savedQueueDepth;
+    private static bool shortQueueRequested;
+
+    // A second queued frame costs a whole refresh on a synchronized display.
+    // Limit this to high-refresh D3D11 play. Restore the original queue for
+    // slower displays and for software-paced or uncapped rendering.
+    private static void UpdateQueueDepth(bool shorten){
+        if(shorten){
+            if(savedQueueDepth!=0)return;
+            int depth=QualitySettings.maxQueuedFrames;
+            if(depth<=1)return;
+            savedQueueDepth=depth;
+            QualitySettings.maxQueuedFrames=1;
+        }else if(savedQueueDepth!=0){
+            QualitySettings.maxQueuedFrames=savedQueueDepth;
+            savedQueueDepth=0;
+        }
+    }
+    // This describes the display, not a frame cap. Keep the input and
+    // simulation clocks on the actual elapsed time even when DXGI falls
+    // back to CPU timestamps. Poll infrequently for monitor changes.
+    internal static uint PresentationFlags(){
+        if(QualitySettings.vSyncCount!=1)return 0;
+        double now=Time.realtimeSinceStartupAsDouble;
+        if(now>=nextRefreshCheck){
+            double hz=Screen.currentResolution.refreshRateRatio.value;
+            UpdateQueueDepth(shortQueueRequested && hz>=119.5);
+            refreshFlags=hz>=80&&hz<=600?(uint)Math.Round(hz*100)<<16:0u;
+            nextRefreshCheck=now+1;
+        }
+        return refreshFlags;
+    }
     public static int ActiveLimit=>timer!=IntPtr.Zero&&QualitySettings.vSyncCount==0&&Application.targetFrameRate==-1?limit:0;
     public static bool HighResolutionTimer=>highResolution;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void Reset(){
+        shortQueueRequested=false;UpdateQueueDepth(false);
         Shutdown();installed=false;
         Application.quitting-=Shutdown;Application.quitting+=Shutdown;
         Application.focusChanged-=FocusChanged;Application.focusChanged+=FocusChanged;
@@ -42,6 +77,9 @@ public static class Idas3FramePacing
     public static void Configure(bool vSync,int fps){
         fps=Math.Max(0,Math.Min(360,fps));
         QualitySettings.vSyncCount=vSync?1:0;
+        shortQueueRequested=vSync && fps>=120 && Application.platform==RuntimePlatform.WindowsPlayer &&
+            SystemInfo.graphicsDeviceType==UnityEngine.Rendering.GraphicsDeviceType.Direct3D11;
+        UpdateQueueDepth(shortQueueRequested && Screen.currentResolution.refreshRateRatio.value>=119.5);
         if(vSync||fps==0||Application.isEditor||Application.platform!=RuntimePlatform.WindowsPlayer){
             Shutdown();Application.targetFrameRate=fps==0?-1:fps;return;
         }
@@ -103,8 +141,9 @@ public static class Idas3FramePacing
         while((now=Stopwatch.GetTimestamp())<target)Thread.SpinWait(16);
         schedule.Advance(now,fps,Stopwatch.Frequency);
     }
-    private static void FocusChanged(bool focused){schedule.Reset();}
+    private static void FocusChanged(bool focused){schedule.Reset();nextRefreshCheck=0;}
     private static void Shutdown(){
+        nextRefreshCheck=0;
         if(timer!=IntPtr.Zero){CloseHandle(timer);timer=IntPtr.Zero;}
         if(periodRequested){timeEndPeriod(1);periodRequested=false;}
         limit=0;highResolution=false;schedule.Reset();

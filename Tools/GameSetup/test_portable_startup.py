@@ -65,6 +65,28 @@ class PortableStartupTests(unittest.TestCase):
         self.assertEqual(legacy.read_bytes(), b"previous card")
         for name in ("migration-v1.json", "disc-upgrade-v1.json", "save-recovery-v2.json", "userdata-unity-scene"):
             self.assertFalse((self.user / name).exists(), name)
+        self.assertNotIn("-force-gfx-direct", (self.root / "probe.txt").read_text().splitlines())
+        settings = self.user / "userdata-unity-scene/game-options.json"
+        settings.parent.mkdir()
+        profile = dict(version=1, displayMode=2, vSync=True, frameRateLimit=120)
+        for override, args, expected in [
+            ({}, [], True), ({"displayMode": 1}, [], False), ({"displayMode": 0}, [], False),
+            ({"frameRateLimit": 60}, [], False), ({"vSync": False}, [], False),
+            ({}, ["-force-gfx-mt"], False), ({}, ["-screen-fullscreen", "0"], False),
+            ({}, ["-force-d3d12"], False), ({}, ["-force-gfx-direct"], True),
+            ({}, ["-idas3-no-display-waits"], True), ({}, ["-nographics"], False),
+            ({}, ["-window-mode", "borderless"], False),
+        ]:
+            with self.subTest(override=override, args=args):
+                settings.write_text(json.dumps({**profile, **override}))
+                self.run_launcher("-nosound", *args)
+                actual = (self.root / "probe.txt").read_text().splitlines()
+                self.assertEqual(actual.count("-force-gfx-direct"), int(expected))
+                if "-idas3-no-display-waits" in args:
+                    self.assertIn("-idas3-no-display-waits", actual)
+                    self.assertEqual(actual[actual.index("-screen-fullscreen") + 1], "1")
+                    self.assertEqual(actual[actual.index("-window-mode") + 1], "borderless")
+                self.assertEqual(json.loads(settings.read_text()), {**profile, **override})
         plugin.write_bytes(b"damaged")
         self.run_launcher("-nosound", succeeds=False)
         self.assertEqual(plugin.read_bytes(), b"damaged")

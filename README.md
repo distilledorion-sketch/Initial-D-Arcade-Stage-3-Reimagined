@@ -9,11 +9,11 @@ JOIN DISCORD: [https://discord.gg/mJCZ5AvBb](https://discord.gg/fUZySYrPss)
 
 ## Play
 
-1. Download **Initial-D-Setup-0.3.95.70.zip** from **Releases**. Extract it and run **Install Initial D Arcade Stage 3 Reimagined.exe**.
+1. Download **Initial-D-Setup-0.3.95.71.zip** from **Releases**. Extract it and run **Install Initial D Arcade Stage 3 Reimagined.exe**.
 2. Choose a writable game folder. Supply either the English GDS-0033 CHD with `317-0384-COM.pic` or `initdv3e.zip`, or the Japanese Rev C GDS-0032C CHD with `317-0379-jpn.pic` or `initdv3j.zip`. One matching pair supplies the complete regional game. **Options → Gameplay** lets you change the custom menu language independently and switch ROM regions on restart.
 3. Launch **Initial D Arcade Stage 3 Reimagined.exe**. Extract optional tracks into `Mods/Maps` beside the game, then open **Mods** in Time Attack to select one. [Download mod maps on GameBanana](https://gamebanana.com/games/26479)
 
-Select **Update** in the game to install Windows update **.70**. The standalone setup can also update your existing game folder. The game uses the `UserData` folder in your installation. Keep that folder when moving or backing up the game.
+Select **Update** in the game to install Windows update **.71**. The standalone setup can also update your existing game folder. The game uses the `UserData` folder in your installation. Keep that folder when moving or backing up the game.
 
 **Live Replays** is on by default. While you drive a built-in course and wait for an online challenger, other players can watch your run on their attract screen and see your online name and battle level. To stop sharing, choose **Options → Online → Live Replays → Off** and apply. To watch, leave the game idle through the rankings and card explanation.
 

@@ -39,7 +39,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SharedSetRecords(const int32_t* val
 #pragma pack(push,8)
 typedef struct Idas3UnityInput {
     uint32_t size;                 //sizeof(Idas3UnityInput),88 bytes
-    uint32_t flags;                //bit0 focus, bit1 blocked; gear8..10, steering source11..13, cabinet Start-held14
+    uint32_t flags;                //bit0 focus, bit1 blocked; gear8..10, steering source11..13, cabinet Start-held14; VSync Hz x100 in16..31 (0=off)
     double deltaSeconds;           //unscaled Unity frame delta
     uint32_t keys[8];              //held Windows virtual-key bits,0..255
     uint32_t padButtons;           //XInput button bits

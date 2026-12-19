@@ -138,6 +138,51 @@ void insertedScenery(const NativeModel& model,const NativeAssembly& base){
         }
     }
 }
+void optionalBillboardWindow(){
+    // Akina and Akagi can drop their entire billboard group immediately
+    // before the tree window, then reintroduce it in a later sector.
+    NativeModel model;model.chunks.resize(4);
+    for(unsigned n=0;n<model.chunks.size();++n){
+        auto& batch=model.chunks[n].batches.emplace_back();
+        batch.ich[0]=0x88000002u;batch.material[2]=513;batch.material[3]=0xffffffffu;batch.material[9]=n;
+        for(Vec3 p:std::array<Vec3,3>{{{0,0,0},{1,0,0},{0,1,0}}}){
+            NativeModelVertex v;v.position=p;v.normal={0,0,1};batch.vertices.push_back(v);
+        }
+        batch.indices={0,1,2};
+    }
+    const auto instance=[](unsigned chunk,float x){
+        return NativeModelInstance{chunk,{1,0,0,x,0,1,0,0,0,0,1,0,0,0,0,1},chunk==2};
+    };
+    const NativeAssembly a{{instance(0,1),instance(0,2)}},b{{instance(0,3),instance(0,4)}};
+    NativeAssemblyInsertion trees{1,{}},lamp{0,{{instance(2,11)}}},prop{0,{{instance(3,22)}},1};
+    for(unsigned n=0;n<128;++n)trees.assembly.instances.push_back(instance(1,float(n)));
+    CourseMeshCache cache;
+    std::uint64_t priorId=0;
+    for(unsigned frame=0;frame<8;++frame){
+        const auto& base=frame%2?a:b;
+        const bool showLamp=frame%2==0,replace=(frame&2)!=0;
+        std::vector<NativeAssemblyInsertion> inserts;
+        NativeAssembly full;
+        if(showLamp){inserts.push_back(lamp);full.instances.push_back(lamp.assembly.instances.front());}
+        if(replace)inserts.push_back(prop);
+        full.instances.push_back(replace?prop.assembly.instances.front():base.instances.front());
+        inserts.push_back(trees);
+        full.instances.insert(full.instances.end(),trees.assembly.instances.begin(),trees.assembly.instances.end());
+        full.instances.push_back(base.instances.back());
+        if(frame==4){model.chunks[1].batches[0].vertices[0].position.y+=.5f;cache.invalidate();}
+        if(frame==6){cache.clear();require(cache.retainedBytes()==0,"Sector caches survived clear");}
+        Mesh expected,actual;expected.originalCar(model,full,{},0);
+        actual.borrowCachedGeometry=(frame&2)!=0;
+        cache.appendWithInsertions(actual,model,base,inserts);
+        if(actual.borrowCachedGeometry)actual=materialize(actual);
+        equal(expected,actual);verifyIdentities(actual);
+        const auto id=actual.ranges[showLamp?2:1].geometryId;
+        require(id!=0,"Tree window lost immutable identity");
+        if(frame==4||frame==6)require(id!=priorId,"Invalidated tree window reused its old identity");
+        else if(frame)require(id==priorId,"Optional scenery displaced an unchanged tree window");
+        priorId=id;
+    }
+}
 void movingObjectWindow(const NativeModel& model,const NativeAssembly& base){
     for(bool tagged:{false,true}){
         CourseMeshCache cache;NativeAssemblyInsertion item;item.before=base.instances.size()/2;
@@ -164,6 +209,7 @@ int main(int argc,char** argv)try{
     ownershipBoundary();
     identityBoundaries();
     ordinaryFaceEligibility();
+    optionalBillboardWindow();
     CourseMeshCache cache;unsigned scenes=0,assemblies=0;std::uint64_t vertices=0;
     Renderer capture;require(capture.initializeSceneCapture(640,480),"Initialize capture regression");
     for(const auto& folder:std::filesystem::directory_iterator(root/"data/original_models/courses")){

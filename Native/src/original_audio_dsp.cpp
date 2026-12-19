@@ -5,18 +5,17 @@
 namespace idas3 {
 namespace {
 std::int32_t signedWidth(std::int64_t value,unsigned bits){
-    const auto modulus=std::uint64_t(1)<<bits;
-    const auto raw=std::uint64_t(value)&(modulus-1);
-    return std::int32_t(std::int64_t(raw)-(raw&(modulus>>1)?std::int64_t(modulus):0));
+    const auto shift=32-bits;
+    return std::bit_cast<std::int32_t>(std::uint32_t(value)<<shift)>>shift;
 }
 constexpr std::array<std::int32_t,16> outputGain{
     0,256,362,512,724,1024,1448,2048,2896,4096,5792,8192,11585,16384,23170,32768};
 }
 std::uint16_t packOriginalDspFloat(std::int32_t value){
     const auto raw=std::uint32_t(value)&0xffffffu;
-    unsigned sign=raw>>23,exponent=0;
-    auto transitions=(raw^(raw<<1))&0xffffffu;
-    while(exponent<12&&!(transitions&0x800000u)){transitions<<=1;++exponent;}
+    const unsigned sign=raw>>23;
+    const auto transitions=(raw^(raw<<1))<<8;
+    const auto exponent=std::min(std::countl_zero(transitions),12);
     const auto shifted=raw<<(exponent<12?exponent:11);
     return std::uint16_t((sign<<15)|(exponent<<11)|((shifted>>11)&0x7ffu));
 }
@@ -57,6 +56,24 @@ void OriginalAudioDsp::configure(const OriginalAudioDspProgram& p,bool preserveS
            (d.iwt&&d.ira==d.iwa&&(d.xsel||d.yrl)))
             throw std::invalid_argument("Original DSP program exceeds the verified instruction subset");
     }
+    fixedProgram_=true;
+    for(unsigned i=0;i<executedSteps;++i){
+        const auto& d=decoded[i];
+        if(d.ysel>1||d.frcl||d.yrl||d.negb||d.shift>1||d.ira>=48){fixedProgram_=false;break;}
+        auto& f=fixedSteps_[i];
+        // Without FRCL the per-sample fraction starts and stays zero.
+        f.coefficient=std::int16_t(d.ysel?p.coefficients[i]>>3:0);
+        f.tra=std::uint8_t(d.tra);f.twa=std::uint8_t(d.twa);f.ira=std::uint8_t(d.ira);
+        f.iwa=std::uint8_t(d.iwa);f.ewa=std::uint8_t(d.ewa);f.doubleShift=d.shift==1;
+        f.address=unsigned(p.memoryAddresses[d.masa])+unsigned(d.nxadr);
+        // Multiplicand (zero, TEMP, MEMS, MIXS) × addend (zero, ACC, TEMP).
+        const unsigned x=!f.coefficient?0:!d.xsel?1:d.ira<32?2:3;
+        const unsigned b=d.zero?0:d.bsel?1:2;
+        f.source=std::uint8_t(x*3+b);
+        f.target=std::uint8_t(d.twt*FixedStep::Temp+d.iwt*FixedStep::Register+d.mrd*FixedStep::Read+
+                              d.mwt*FixedStep::Write+d.ewt*FixedStep::Effect);
+        if(f.source>9){fixedProgram_=false;break;}
+    }
     const bool keep=preserveState&&configured_;
     program_=p;instructions_=decoded;executedSteps_=executedSteps;configured_=true;
     if(!keep)reset();
@@ -84,6 +101,38 @@ OriginalAudioDspFrame OriginalAudioDsp::render(std::span<const std::int32_t,16> 
     // programs access SRAM only on odd steps, so this retains the source
     // kernel's observable ordering while making the deferred write explicit.
     bool writePending=false;unsigned writeAddress=0;std::uint16_t writeValue=0;
+    if(fixedProgram_){
+        // The previous accumulator feeds stores. IWT follows input sampling.
+        // Validated odd-only SRAM accesses allow an immediate post-read write.
+        for(unsigned step=0;step<executedSteps_;++step){
+            const auto& f=fixedSteps_[step];
+            const auto temp=temporary_[(f.tra+decrement_)&127];
+            const auto previous=accumulator;
+            const auto scale=[&](int x){return int((std::int64_t(x)*f.coefficient)>>12);};
+            // TEMP and MEMS are signed 24-bit values. Adding a scaled value
+            // can only overflow the 26-bit sum when the addend is ACC.
+            switch(f.source){
+            case 0:accumulator=0;break;
+            case 1:break;
+            case 2:accumulator=temp;break;
+            case 3:accumulator=scale(temp);break;
+            case 4:accumulator=signedWidth(scale(temp)+previous,26);break;
+            case 5:accumulator=scale(temp)+temp;break;
+            case 6:accumulator=scale(memoryRegisters_[f.ira]);break;
+            case 7:accumulator=signedWidth(scale(memoryRegisters_[f.ira])+previous,26);break;
+            case 8:accumulator=scale(memoryRegisters_[f.ira])+temp;break;
+            case 9:accumulator=scale(signedWidth(std::int64_t(input[f.ira-32])*16,24));break;
+            }
+            if(!f.target)continue;
+            const auto shifted=std::clamp(f.doubleShift?previous*2:previous,-0x800000,0x7fffff);
+            if(f.target&FixedStep::Temp)temporary_[(f.twa+decrement_)&127]=shifted;
+            if(f.target&FixedStep::Register)memoryRegisters_[f.iwa]=unpackOriginalDspFloat(reads[step&3]);
+            const unsigned address=(f.address+decrement_)&(program_.ringLengthWords-1);
+            if(f.target&FixedStep::Read)reads[(step+2)&3]=memory_[address];
+            if(f.target&FixedStep::Write)memory_[address]=packOriginalDspFloat(shifted);
+            if(f.target&FixedStep::Effect)effects_[f.ewa]=std::bit_cast<std::int16_t>(std::uint16_t(shifted>>8));
+        }
+    }else
     for(unsigned step=0;step<executedSteps_;++step){
         if(writePending){memory_[writeAddress]=writeValue;writePending=false;}
         const auto& d=instructions_[step];

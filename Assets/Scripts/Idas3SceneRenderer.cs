@@ -107,16 +107,24 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private bool diagnosticDepthMaterialBaseline;
     private bool diagnosticDepthBatchBaseline;
     private int dedicatedDepthMaterials;
-    private static readonly Comparison<RangeObject> DepthMaterialOrder = (a, b) => {
-        int order = a.depthMaterialOrder.CompareTo(b.depthMaterialOrder);
-        return order != 0 ? order : a.depthGeometryOrder.CompareTo(b.depthGeometryOrder);
-    };
+    private readonly List<List<RangeObject>> depthByMaterial = new List<List<RangeObject>>();
     private readonly Dictionary<Material, DepthBatch> mainDepthBatches = new Dictionary<Material, DepthBatch>();
     private readonly Dictionary<Material, DepthBatch> mirrorDepthBatches = new Dictionary<Material, DepthBatch>();
     private readonly List<DepthBatch> mainBatchDraws = new List<DepthBatch>(), mirrorBatchDraws = new List<DepthBatch>();
     private readonly List<DepthBatch> depthBatchScratch = new List<DepthBatch>();
     private NativeArray<SceneVertex> depthVertexScratch;
-    private readonly Vector4[] depthSidePlanes = new Vector4[4];
+    private readonly struct DepthPlane {
+        readonly float x,y,z,w,ax,ay,az;
+        public DepthPlane(Vector4 p) {
+            x=p.x; y=p.y; z=p.z; w=p.w;
+            ax=Mathf.Abs(x); ay=Mathf.Abs(y); az=Mathf.Abs(z);
+        }
+        public bool Outside(RangeObject item) {
+            ref var c=ref item.depthCenter;
+            ref var e=ref item.depthExtents;
+            return x*c.x+y*c.y+z*c.z+w + ax*e.x+ay*e.y+az*e.z < 0;
+        }
+    }
     private bool diagnosticDepthSubmissionBaseline;
     private bool diagnosticViewCullingBaseline;
     private ComputeBuffer framesBuffer, lightsBuffer, fogBuffer;
@@ -133,7 +141,27 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private readonly Vector3[] beamPoints = new Vector3[9];
     private readonly float[] beamIntensity = new float[9];
     private readonly RangeObject[] beamOwners = new RangeObject[BeamSlots];
-    private static readonly int BeamViewMask = Shader.PropertyToID("viewMask");
+    // A single sector change can configure hundreds of materials. Resolve
+    // shader property names once, outside the draw-range upload loop.
+    private static readonly int SrcBlendId = Shader.PropertyToID("_SrcBlend");
+    private static readonly int DstBlendId = Shader.PropertyToID("_DstBlend");
+    private static readonly int SrcBlendAlphaId = Shader.PropertyToID("_SrcBlendAlpha");
+    private static readonly int DstBlendAlphaId = Shader.PropertyToID("_DstBlendAlpha");
+    private static readonly int TrackSurfaceId = Shader.PropertyToID("_TrackSurface");
+    private static readonly int ZTestId = Shader.PropertyToID("_ZTest");
+    private static readonly int ZWriteId = Shader.PropertyToID("_ZWrite");
+    private static readonly int PcwId = Shader.PropertyToID("pcw");
+    private static readonly int TspId = Shader.PropertyToID("tsp");
+    private static readonly int GmpId = Shader.PropertyToID("gmp");
+    private static readonly int OriginalId = Shader.PropertyToID("original");
+    private static readonly int EmissiveId = Shader.PropertyToID("emissive");
+    private static readonly int BillboardId = Shader.PropertyToID("billboard");
+    private static readonly int CourseLightRangeId = Shader.PropertyToID("courseLightRange");
+    private static readonly int LightScopeId = Shader.PropertyToID("_LightScope");
+    private static readonly int ViewMaskId = Shader.PropertyToID("viewMask");
+    private static readonly int GlossCoefficientId = Shader.PropertyToID("glossCoefficient");
+    private static readonly int LightOverrideId = Shader.PropertyToID("_LightOverride");
+    private static readonly int CourseCullModeId = Shader.PropertyToID("courseCullMode");
     private static readonly int BeamFill = Shader.PropertyToID("_ImportedHeadlightFill");
     private int beamCount;
     private bool beamLayoutValid, hadBeamData;
@@ -179,6 +207,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private NativeArray<uint> sceneIndexScratch;
     private readonly List<RangeObject> movingRangeCandidates = new List<RangeObject>();
     private readonly Dictionary<RangeMaterialKey, RangeObject> compatibleRanges = new Dictionary<RangeMaterialKey, RangeObject>();
+    private readonly Dictionary<int, RangeObject> sameSizeRanges = new Dictionary<int, RangeObject>();
     private bool rangeAllocationReuse;
     private int selectionStamp, freeRangeCursor;
     private bool rangeCacheOff;
@@ -198,17 +227,50 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private unsafe bool ReuseSceneLayout(SceneFrame frame) {
         SceneLayoutRejectReason = 1;
         if (!CanCacheSceneLayout || !cachedSceneLayoutReady || frame.rangeCount != cachedSceneRangeCount ||
-            frame.vertexCount != cachedSceneVertexCount || frame.viewCount != cachedSceneViewCount ||
+            frame.viewCount != cachedSceneViewCount ||
             frame.textureGeneration != cachedSceneTextureGeneration || sourceCourseLightingReady != cachedSceneLighting) return false;
-        // Every source state word, offset, order, visibility bit and immutable
-        // geometry identity must match. Cameras and lighting still update.
+        // Every source state word, order, visibility bit and immutable geometry
+        // identity must match. Moving effects can resize without changing any
+        // of the track meshes, and are always processed again below.
         fixed (byte* ranges = cachedSceneRanges, identities = cachedSceneIdentities) {
-            SceneLayoutRejectReason = 2;
-            if (UnsafeUtility.MemCmp(ranges, frame.ranges.ToPointer(), (long)frame.rangeCount * 64) != 0) return false;
             SceneLayoutRejectReason = 3;
             if (UnsafeUtility.MemCmp(identities, geometryIds.ToPointer(), (long)frame.rangeCount * 8) != 0) return false;
+            SceneLayoutRejectReason = 2;
+            var current = (SceneRange*)frame.ranges.ToPointer();
+            var prior = (SceneRange*)ranges;
+            if (frame.vertexCount != cachedSceneVertexCount ||
+                UnsafeUtility.MemCmp(prior, current, (long)frame.rangeCount * sizeof(SceneRange)) != 0) {
+                int start = 0;
+                foreach (int i in dynamicSceneRanges) {
+                    if (!SameStaticBlock(prior, current, start, i, frame.vertexCount)) return false;
+                    var r = current[i];
+                    if (r.count == 0 || (ulong)r.first + r.count > frame.vertexCount) return false;
+                    // A changed size in a single-view range also affects the
+                    // per-camera exclusion counts. Recompute those as usual.
+                    if (r.count != prior[i].count &&
+                        ((r.viewMask & 1) == 0 || (frame.viewCount == 2 && (r.viewMask & 2) == 0))) return false;
+                    r.count = prior[i].count;
+                    if (!SameRange(r, prior[i])) return false;
+                    start = i + 1;
+                }
+                if (!SameStaticBlock(prior, current, start, (int)frame.rangeCount, frame.vertexCount)) return false;
+            }
         }
         SceneLayoutRejectReason = 0;
+        return true;
+    }
+
+    private static unsafe bool SameStaticBlock(SceneRange* prior, SceneRange* current, int start, int end, uint vertices) {
+        if (start == end) return true;
+        // Entire spans of track geometry normally stay at identical offsets.
+        // Validate all bounds even if only the size of the source buffer changed.
+        if (UnsafeUtility.MemCmp(prior + start, current + start, (long)(end - start) * sizeof(SceneRange)) == 0) {
+            for (int i = start; i < end; ++i)
+                if ((ulong)current[i].first + current[i].count > vertices) return false;
+            return true;
+        }
+        for (int i = start; i < end; ++i)
+            if ((ulong)current[i].first + current[i].count > vertices || !SameRange(prior[i], current[i])) return false;
         return true;
     }
 
@@ -240,7 +302,6 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         public Material material;
         public Material depthMaterial;
         public int depthMaterialOrder;
-        public int depthGeometryOrder;
         public ulong geometryRevision;
         public int count, selectedStamp;
         public ulong geometryKey;
@@ -258,6 +319,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         public int layer = SceneLayer;
         public bool active = true;
         public Bounds bounds;
+        public Vector3 depthCenter,depthExtents;
     }
 
     private readonly struct RangeMaterialKey : IEquatable<RangeMaterialKey> {
@@ -320,6 +382,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
                 entry.material.CopyPropertiesFromMaterial(item.material);
                 ConfigureDepthSourceWords(entry.material, range);
                 depthMaterials.Add(key, entry);
+                depthByMaterial.Add(new List<RangeObject>());
             }
             item.depthMaterial = entry.material; item.depthMaterialOrder = entry.order;
         }
@@ -334,7 +397,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         if (depthVertexScratch.IsCreated) depthVertexScratch.Dispose();
         DepthBatchCapacityVertices = 0;
         foreach (var entry in depthMaterials.Values) Destroy(entry.material);
-        depthMaterials.Clear(); mainDepthDraws.Clear(); mirrorDepthDraws.Clear();
+        depthMaterials.Clear(); depthByMaterial.Clear(); mainDepthDraws.Clear(); mirrorDepthDraws.Clear();
     }
 
     public void Initialize(Camera camera)
@@ -571,7 +634,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
                     if (item.materialQueue != queue) {
                         item.material.renderQueue = queue; item.materialQueue = queue; ++MaterialUpdateCount; ++QueueUpdateCount;
                     }
-                    if (!SceneLayoutReused && item.depthCandidate) depthCandidates.Add(item);
+                    if (!SceneLayoutReused && diagnosticDepthMaterialBaseline && item.depthCandidate) depthCandidates.Add(item);
                     continue;
                 }
                 if (diagnosticPerfBaseline || !item.active) { item.gameObject.SetActive(true); item.active = true; }
@@ -584,7 +647,8 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
                 {
                     ++MeshResizeCount;
                     if (item.vertexCache.IsCreated) item.vertexCache.Dispose();
-                    item.mesh.Clear(); item.mesh.SetVertexBufferParams((int)range.count, layout);
+                    if (item.count != 0) item.mesh.Clear();
+                    item.mesh.SetVertexBufferParams((int)range.count, layout);
                     item.mesh.SetIndexBufferParams((int)range.count, IndexFormat.UInt32);
                     item.count = (int)range.count;
                 }
@@ -635,6 +699,8 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
                         ? new Bounds(frame.mainCamera.eye, Vector3.one * 20000000f)
                         : new Bounds((low + high) * .5f, Vector3.Max(high - low, Vector3.one * .001f));
                     item.mesh.bounds = item.bounds;
+                    item.depthCenter = item.bounds.center;
+                    item.depthExtents = item.bounds.extents + Vector3.one * .05f;
                     if (!diagnosticPerfBaseline) {
                         if (!item.vertexCache.IsCreated) item.vertexCache = new NativeArray<SceneVertex>((int)range.count, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
                         UnsafeUtility.MemCpy(NativeArrayUnsafeUtility.GetUnsafePtr(item.vertexCache), rangeVertices, vertexBytes);
@@ -663,13 +729,24 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
                 {
                     if (diagnosticPerfBaseline || item.depthMaterialDirty || item.depthMaterial == null)
                         ConfigureDepthMaterial(item, range);
-                    if (!SceneLayoutReused) depthCandidates.Add(item);
+                    if (!SceneLayoutReused && diagnosticDepthMaterialBaseline) depthCandidates.Add(item);
                 }
             }
             if (!SceneLayoutReused) for (int i = 0; i < objects.Count; ++i) {
                 var item = objects[i];
-                if (diagnosticPerfBaseline || rangeCacheOff ? i < ActiveMeshCount : item.selectedStamp == selectionStamp) continue;
+                if (diagnosticPerfBaseline || rangeCacheOff ? i < ActiveMeshCount : item.selectedStamp == selectionStamp) {
+                    // Object index is the geometry tie-breaker within a material.
+                    // Filtering this ordered list preserves that order in both cameras.
+                    if (!diagnosticDepthMaterialBaseline && item.depthCandidate)
+                        depthByMaterial[item.depthMaterialOrder].Add(item);
+                    continue;
+                }
                 if (diagnosticPerfBaseline || item.active) { item.gameObject.SetActive(false); item.active = false; }
+            }
+            if (!SceneLayoutReused) foreach (var group in depthByMaterial) {
+                if (group.Count == 0) continue;
+                depthCandidates.AddRange(group);
+                group.Clear();
             }
         }
         finally
@@ -709,6 +786,15 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         UpdateDepthCommands(main, 1, opaqueAlphaDepth, mainDepthDraws, true);
         UpdateDepthCommands(mirror, 2, mirrorAlphaDepth, mirrorDepthDraws, mirror.enabled);
         UpdateLampObjects();
+        // At a course boundary hundreds of ranges can enter together. Build
+        // empty, inactive renderers a few at a time on quiet driving frames.
+        // No vertex data is allocated or uploaded until the range is needed.
+        if (rangeAllocationReuse && !diagnosticPerfBaseline && !rangeCacheOff && !AttractPresentation && frame.viewCount == 2 &&
+            ActiveMeshCount >= 256 && MeshResizeCount < 4 && MaterialConfigurationCount < 8 && GeometryUploadCount <= 96) {
+            int target = Math.Min(4000, ActiveMeshCount + 160);
+            for (int i = 0; i < 2 && objects.Count < target; ++i)
+                GetRangeObject(objects.Count, true);
+        }
     }
     private void UpdateDepthCommands(Camera camera, uint viewBit, CommandBuffer commands, List<DepthDraw> previous, bool enabled)
     {
@@ -718,23 +804,25 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         // or distance. Keep all near/far candidates for the GPU to clip.
         Matrix4x4 vp = camera.cullingMatrix;
         Vector4 w = vp.GetRow(3), x = vp.GetRow(0), y = vp.GetRow(1);
-        depthSidePlanes[0] = w + x; depthSidePlanes[1] = w - x;
-        depthSidePlanes[2] = w + y; depthSidePlanes[3] = w - y;
+        // Plane magnitudes are constant for a camera. Padded bounds change
+        // only on geometry uploads, even as the camera moves between frames.
+        var left=new DepthPlane(w+x); var right=new DepthPlane(w-x);
+        var bottom=new DepthPlane(w+y); var top=new DepthPlane(w-y);
         if (enabled) foreach (var item in depthCandidates) {
             if (!diagnosticDepthSubmissionBaseline && !diagnosticNoCull &&
-                ((item.materialRange.viewMask & viewBit) == 0 || OutsideDepthView(item.bounds))) continue;
+                ((item.materialRange.viewMask & viewBit) == 0 || left.Outside(item) || right.Outside(item) ||
+                 bottom.Outside(item) || top.Outside(item))) continue;
             depthScratch.Add(item);
         }
-        if (!diagnosticDepthMaterialBaseline) depthScratch.Sort(DepthMaterialOrder);
         DepthSourceDrawCount += depthScratch.Count;
-        Material lastMaterial = null;
-        foreach (var item in depthScratch) {
-            if (item.depthMaterial != lastMaterial) { ++DepthMaterialGroups; lastMaterial = item.depthMaterial; }
-        }
         if (!diagnosticDepthMaterialBaseline && !diagnosticDepthBatchBaseline && !diagnosticPerfBaseline) {
             UpdateDepthBatches(commands, viewBit == 1 ? mainDepthBatches : mirrorDepthBatches,
                 viewBit == 1 ? mainBatchDraws : mirrorBatchDraws);
             return;
+        }
+        Material lastMaterial = null;
+        foreach (var item in depthScratch) {
+            if (item.depthMaterial != lastMaterial) { ++DepthMaterialGroups; lastMaterial = item.depthMaterial; }
         }
         DepthDrawCount += depthScratch.Count;
         bool changed = diagnosticDepthSubmissionBaseline || previous.Count != depthScratch.Count;
@@ -760,13 +848,19 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         for (int first = 0; first < depthScratch.Count;) {
             var material = depthScratch[first].depthMaterial;
             int end = first + 1;
-            while (end < depthScratch.Count && depthScratch[end].depthMaterial == material) ++end;
+            int order = depthScratch[first].depthMaterialOrder;
+            while (end < depthScratch.Count && depthScratch[end].depthMaterialOrder == order) ++end;
             if (!cache.TryGetValue(material, out var batch)) {
                 batch = new DepthBatch { material = material }; cache.Add(material, batch);
             }
-            changed |= UploadDepthBatch(batch, first, end);
+            // The command references the mesh. Updated vertices and indices on
+            // that same mesh do not require re-recording every other draw.
+            var boundMesh = batch.drawMesh;
+            UploadDepthBatch(batch, first, end);
+            changed |= !ReferenceEquals(boundMesh, batch.drawMesh);
             depthBatchScratch.Add(batch); first = end;
         }
+        DepthMaterialGroups += depthBatchScratch.Count;
         DepthDrawCount += depthBatchScratch.Count;
         changed |= previous.Count != depthBatchScratch.Count;
         if (!changed) for (int i = 0; i < previous.Count; ++i)
@@ -779,20 +873,20 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         }
         ++DepthBufferRebuildCount;
     }
-    private unsafe bool UploadDepthBatch(DepthBatch batch, int first, int end)
+    private unsafe void UploadDepthBatch(DepthBatch batch, int first, int end)
     {
         bool changed = batch.parts.Count != end - first;
         if (!changed) for (int i = first; i < end; ++i) {
             var part = batch.parts[i - first]; var item = depthScratch[i];
             if (part.item != item || part.revision != item.geometryRevision) { changed = true; break; }
         }
-        if (!changed) return false;
+        if (!changed) return;
         // A single range already is one draw. Reuse its existing vertex/index
         // buffers instead of allocating a duplicate that cannot save a draw.
         if (end - first == 1) {
             var item = depthScratch[first]; batch.drawMesh = item.mesh;
             batch.parts.Clear(); batch.parts.Add(new DepthPart(item));
-            return true;
+            return;
         }
         if (batch.mesh == null) {
             batch.mesh = new Mesh { name = "Original scenery depth group" }; batch.mesh.MarkDynamic();
@@ -830,16 +924,6 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         batch.mesh.SetSubMesh(0, new SubMeshDescriptor(0, vertices, MeshTopology.Triangles), UploadFlags);
         batch.mesh.bounds = bounds;
         DepthBatchUploadVertices += vertices; ++DepthBatchRebuildCount;
-        return true;
-    }
-    private bool OutsideDepthView(Bounds bounds)
-    {
-        Vector3 c = bounds.center, e = bounds.extents + Vector3.one * .05f;
-        foreach (Vector4 p in depthSidePlanes) {
-            float farthest = p.x*c.x+p.y*c.y+p.z*c.z+p.w + Mathf.Abs(p.x)*e.x+Mathf.Abs(p.y)*e.y+Mathf.Abs(p.z)*e.z;
-            if (farthest < 0) return true;
-        }
-        return false;
     }
     // Called only by isolated smoke/performance checks, outside timed frames.
     internal void VerifyViewCulling(Action<bool, string> check)
@@ -875,9 +959,16 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             mirrorRanges == MirrorViewExcludedRanges && mirrorVertices == MirrorViewExcludedVertices,
             "View-culling exclusion counters differ from active renderer ownership.");
     }
-    // Called by the isolated scene checks outside measured frames. Inspect the
-    // actual Unity mesh buffers, including every colour/UV/normal word, so stale
-    // cached geometry cannot hide behind a successful draw/count assertion.
+    // Sector changes can require over 100,000 comparisons at once. Check the
+    // complete 64-byte vertex in place, usually rejecting on the first word,
+    // without a managed-to-native MemCmp call for each candidate.
+    private static unsafe bool SameVertex(SceneVertex* a, SceneVertex* b)
+    {
+        var x = (ulong*)a;
+        var y = (ulong*)b;
+        return x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3] &&
+               x[4] == y[4] && x[5] == y[5] && x[6] == y[6] && x[7] == y[7];
+    }
     // The arcade mesh stream expands triangle strips into individual corners.
     // Adjacent triangles frequently share two complete vertices. Let the GPU
     // reuse them in both cameras without changing any source triangle or seam.
@@ -893,7 +984,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             if (identity == 0 || i < 3) continue;
             int triangle = i - i % 3;
             for (int j = triangle - 3; j < triangle; ++j) {
-                if (UnsafeUtility.MemCmp(vertices + i, vertices + j, sizeof(SceneVertex)) != 0) continue;
+                if (!SameVertex(vertices + i, vertices + j)) continue;
                 indices[i] = indices[j];
                 break;
             }
@@ -902,6 +993,8 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         item.indexedGeometry = identity;
     }
 
+    // Check the actual Unity buffers independently of the comparison used
+    // above, including every colour, UV and normal word.
     private static unsafe bool SameTriangleStream(NativeArray<SceneVertex> vertices, NativeArray<uint> indices, int count)
     {
         var data = (SceneVertex*)NativeArrayUnsafeUtility.GetUnsafeReadOnlyPtr(vertices);
@@ -1088,7 +1181,28 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
                 var key=new RangeMaterialKey(range);
                 if(!compatibleRanges.TryGetValue(key,out var item)||item==null)continue;
                 compatibleRanges[key]=item.nextCompatible;
-                item.selectedStamp=selectionStamp;selectedRanges[i]=item;++CompatibleRangeReuseCount;
+                item.selectedStamp=selectionStamp;selectedRanges[i]=item;++CompatibleRangeReuseCount;++selectedCount;
+            }
+            // Preserve exact geometry and material matches first. A spare
+            // with the same vertex count can keep its buffers even if the
+            // incoming material is different. The upload pass still checks
+            // every identity, vertex, index layout and shader setting.
+            if (visibleRanges - selectedCount < 8) return;
+            sameSizeRanges.Clear();
+            foreach (var item in objects) {
+                if (item.selectedStamp == selectionStamp || !item.vertexCache.IsCreated) continue;
+                sameSizeRanges.TryGetValue(item.count, out item.nextCompatible);
+                sameSizeRanges[item.count] = item;
+            }
+            for (int i = 0; i < frame.rangeCount; ++i) {
+                if (selectedRanges[i] != null) continue;
+                var range = ((SceneRange*)frame.ranges.ToPointer())[i];
+                uint list = (range.flags & 1) != 0 ? (range.pcw >> 24) & 7 : 0;
+                if (range.count == 0 || range.viewMask == 0 || (list != 0 && list != 4 && list != 2)) continue;
+                if (!sameSizeRanges.TryGetValue((int)range.count, out var item) || item == null) continue;
+                sameSizeRanges[item.count] = item.nextCompatible;
+                item.selectedStamp = selectionStamp;
+                selectedRanges[i] = item;
             }
         }
     }
@@ -1096,16 +1210,18 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         while(freeRangeCursor<objects.Count&&objects[freeRangeCursor].selectedStamp==selectionStamp)++freeRangeCursor;
         var item=GetRangeObject(freeRangeCursor++);item.selectedStamp=selectionStamp;return item;
     }
-    private RangeObject GetRangeObject(int index)
+    private RangeObject GetRangeObject(int index, bool inactive = false)
     {
         if (index < objects.Count) return objects[index];
-        var obj = new GameObject("Original range"); obj.layer = SceneLayer; obj.transform.SetParent(worldRoot, false);
+        var obj = new GameObject("Original range");
+        if (inactive) obj.SetActive(false);
+        obj.layer = SceneLayer; obj.transform.SetParent(worldRoot, false);
         var mesh = new Mesh { name = "Original authored geometry" }; mesh.MarkDynamic();
         obj.AddComponent<MeshFilter>().sharedMesh = mesh;
         var renderer = obj.AddComponent<MeshRenderer>(); renderer.shadowCastingMode = ShadowCastingMode.Off;
         renderer.receiveShadows = false; renderer.lightProbeUsage = LightProbeUsage.Off; renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
         var material = new Material(sceneShader); renderer.sharedMaterial = material;
-        var result = new RangeObject { gameObject = obj, mesh = mesh, renderer = renderer, material = material, depthGeometryOrder = objects.Count };
+        var result = new RangeObject { gameObject = obj, mesh = mesh, renderer = renderer, material = material, active = !inactive };
         objects.Add(result); return result;
     }
     // Grade display copies of the arcade packets. Source simulation stays independent.
@@ -1281,7 +1397,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             if (material != null && material.shader == headlightShader)
             {
                 fill = Mathf.Clamp01(material.GetFloat(BeamFill));
-                if (fill > 0) mask = material.GetInteger(BeamViewMask) & (int)owner.materialRange.viewMask;
+                if (fill > 0) mask = material.GetInteger(ViewMaskId) & (int)owner.materialRange.viewMask;
             }
         }
         int index = slot * BeamStride + 1;
@@ -1322,12 +1438,12 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         m.renderQueue = queue;
         ConfigureSourceWords(m, r, cullMode);
         uint source = original ? r.tsp >> 29 : 1, destination = original ? (r.tsp >> 26) & 7 : 0;
-        m.SetInt("_SrcBlend", (int)Factor(source, true, false)); m.SetInt("_DstBlend", (int)Factor(destination, false, false));
-        m.SetInt("_SrcBlendAlpha", (int)Factor(source, true, true)); m.SetInt("_DstBlendAlpha", (int)Factor(destination, false, true));
+        m.SetInt(SrcBlendId, (int)Factor(source, true, false)); m.SetInt(DstBlendId, (int)Factor(destination, false, false));
+        m.SetInt(SrcBlendAlphaId, (int)Factor(source, true, true)); m.SetInt(DstBlendAlphaId, (int)Factor(destination, false, true));
         uint list = original ? (r.pcw >> 24) & 7 : 0;
         // Keep cars, skies/unlit artwork, UI, projected headlights and
         // translucent shadow overlays out of the scenery exposure curve.
-        m.SetFloat("_TrackSurface", (r.flags & 64) != 0 ? -1 : IsCourseGeometry(r) && list != 2 &&
+        m.SetFloat(TrackSurfaceId, (r.flags & 64) != 0 ? -1 : IsCourseGeometry(r) && list != 2 &&
             (r.flags & 2) == 0 && (r.gmp & 512) == 0 ? 1 : 0);
         // The source translucent list is auto-sorted per pixel by the original
         // hardware, which compares greater-or-equal and does not write depth.
@@ -1345,7 +1461,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             else if (depthTest == CompareFunction.LessEqual) depthTest = CompareFunction.GreaterEqual;
             else if (depthTest == CompareFunction.GreaterEqual) depthTest = CompareFunction.LessEqual;
         }
-        m.SetInt("_ZTest", (int)depthTest); m.SetInt("_ZWrite", original && list == 2 ? 0 : (!original || list == 4 || ((r.isp >> 26) & 1) == 0 ? 1 : 0));
+        m.SetInt(ZTestId, (int)depthTest); m.SetInt(ZWriteId, original && list == 2 ? 0 : (!original || list == 4 || ((r.isp >> 26) & 1) == 0 ? 1 : 0));
         uint sampler = original ? ((r.tsp >> 16) & 1) | (((r.tsp >> 15) & 1) << 1) | (((r.tsp >> 18) & 1) << 2) | (((r.tsp >> 17) & 1) << 3) | ((((r.tsp >> 13) & 3) != 0 ? 1u : 0u) << 4) : 16;
         m.mainTexture = Texture(r.texture, sampler);
         bool sourceLighting = sourceCourseLightingReady && original && r.lightScope == 1 && (r.flags & 8) == 0 &&
@@ -1363,12 +1479,12 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private static void ConfigureSourceWords(Material m, SceneRange r, int cullMode) {
         // SetInt aliases SetFloat in Unity. Source material words require the
         // true integer setter or their low bits are lost above2^24.
-        m.SetInteger("pcw", unchecked((int)r.pcw)); m.SetInteger("tsp", unchecked((int)r.tsp)); m.SetInteger("gmp", unchecked((int)r.gmp));
-        m.SetInteger("original", (int)(r.flags & 1)); m.SetInteger("emissive", (int)((r.flags >> 1) & 1)); m.SetInteger("billboard", (int)((r.flags >> 2) & 1));
-        m.SetInteger("courseLightRange", r.lightScope != 0 ? 1 : 0); m.SetInteger("_LightScope", (int)r.lightScope); m.SetInteger("viewMask", (int)r.viewMask);
-        uint g = r.gloss & 255; m.SetFloat("glossCoefficient", (1 + (g & 31) / 32f) * Mathf.Pow(2, (int)(g >> 5) - 1));
-        var direction = r.lightDirection; direction.w = (r.flags & 8) != 0 ? 1 : 0; m.SetVector("_LightOverride", direction);
-        m.SetInteger("courseCullMode", cullMode);
+        m.SetInteger(PcwId, unchecked((int)r.pcw)); m.SetInteger(TspId, unchecked((int)r.tsp)); m.SetInteger(GmpId, unchecked((int)r.gmp));
+        m.SetInteger(OriginalId, (int)(r.flags & 1)); m.SetInteger(EmissiveId, (int)((r.flags >> 1) & 1)); m.SetInteger(BillboardId, (int)((r.flags >> 2) & 1));
+        m.SetInteger(CourseLightRangeId, r.lightScope != 0 ? 1 : 0); m.SetInteger(LightScopeId, (int)r.lightScope); m.SetInteger(ViewMaskId, (int)r.viewMask);
+        uint g = r.gloss & 255; m.SetFloat(GlossCoefficientId, (1 + (g & 31) / 32f) * Mathf.Pow(2, (int)(g >> 5) - 1));
+        var direction = r.lightDirection; direction.w = (r.flags & 8) != 0 ? 1 : 0; m.SetVector(LightOverrideId, direction);
+        m.SetInteger(CourseCullModeId, cullMode);
     }
     private void ConfigureDepthSourceWords(Material m, SceneRange r) {
         // Colour variants can compile out these uniforms. The alpha-depth

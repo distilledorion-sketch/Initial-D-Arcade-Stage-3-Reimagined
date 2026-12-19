@@ -44,6 +44,17 @@ private:
             ewt=false,adrl=false,frcl=false,yrl=false,negb=false,zero=false,
             bsel=false,nofl=false,adreb=false,nxadr=false;
     };
+    // Most presets use fixed coefficients and a saturating shifter.
+    // Decode these once, retaining the general interpreter for other presets.
+    struct FixedStep {
+        enum Target { Temp=1, Register=2, Read=4, Write=8, Effect=16 };
+        std::int16_t coefficient;
+        std::uint8_t tra,twa,ira,iwa,ewa,source,target;
+        unsigned address;
+        bool doubleShift;
+    };
+    std::array<FixedStep,128> fixedSteps_{};
+    bool fixedProgram_=false;
     OriginalAudioDspProgram program_;
     std::array<Instruction,128> instructions_{};
     std::array<std::int32_t,128> temporary_{};

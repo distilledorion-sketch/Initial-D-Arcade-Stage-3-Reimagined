@@ -95,15 +95,22 @@ internal static class PortableLauncher
         return File.Exists(SafePath(path)) ? File.ReadAllText(path).Trim() : "";
     }
 
-    internal static string RequestedRegion(string installed)
+    static Dictionary<string, object> SavedOptions()
     {
         string options = Read(Path.Combine(User, @"userdata-unity-scene\game-options.json"));
-        if (options.Length == 0) return installed;
+        if (options.Length == 0) return null;
         Dictionary<string, object> saved;
         try { saved = Json.Deserialize<Dictionary<string, object>>(options); }
-        catch (ArgumentException) { return installed; } catch (InvalidOperationException) { return installed; }
+        catch (ArgumentException) { return null; } catch (InvalidOperationException) { return null; }
+        object version;
+        return saved != null && saved.TryGetValue("version", out version) && Object.Equals(version, 1) ? saved : null;
+    }
+
+    internal static string RequestedRegion(string installed)
+    {
+        var saved = SavedOptions();
+        if (saved == null) return installed;
         object value;
-        if (saved == null || !saved.TryGetValue("version", out value) || !Object.Equals(value, 1)) return installed;
         if (saved.TryGetValue("romLanguage", out value)) {
             if (Object.Equals(value, 0)) return "gds-0033";
             if (Object.Equals(value, 1)) return "gds-0032c";
@@ -171,8 +178,114 @@ internal static class PortableLauncher
         return false;
     }
 
+    // Unity chooses the graphics submission thread before loading the scene.
+    // Preserve explicit engine overrides and all other display profiles.
+    static bool DirectPresentation(List<string> args)
+    {
+        if (args.Any(a => a.StartsWith("-force-", StringComparison.OrdinalIgnoreCase) ||
+                          a.StartsWith("-screen-", StringComparison.OrdinalIgnoreCase) ||
+                          a.StartsWith("-window-mode", StringComparison.OrdinalIgnoreCase) ||
+                          a.Equals("-batchmode", StringComparison.OrdinalIgnoreCase) ||
+                          a.Equals("-nographics", StringComparison.OrdinalIgnoreCase))) return false;
+        var saved = SavedOptions();
+        object mode, sync, fps;
+        return saved != null && saved.TryGetValue("displayMode", out mode) && Object.Equals(mode, 2) &&
+               saved.TryGetValue("vSync", out sync) && Object.Equals(sync, true) &&
+               saved.TryGetValue("frameRateLimit", out fps) && Object.Equals(fps, 120);
+    }
+
+    // Keep vertical-blank notifications active on each output during synchronized
+    // 120 Hz play on mixed-refresh desktops. These waits are independent of
+    // Unity's render thread and never change the display modes or the frame cap.
+    sealed class DisplayRefresh : IDisposable
+    {
+        [StructLayout(LayoutKind.Explicit, Size = 220)]
+        struct DisplayMode
+        {
+            [FieldOffset(68)] public ushort size;
+            [FieldOffset(184)] public uint frequency;
+        }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Adapter
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string name;
+            public uint handle, luidLow, luidHigh, source;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct Blank { public uint adapter, device, source; }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern bool EnumDisplaySettings(string device, int index, ref DisplayMode mode);
+        [DllImport("gdi32.dll", ExactSpelling = true)]
+        static extern int D3DKMTOpenAdapterFromGdiDisplayName(ref Adapter adapter);
+        [DllImport("gdi32.dll", ExactSpelling = true)]
+        static extern int D3DKMTWaitForVerticalBlankEvent(ref Blank blank);
+        [DllImport("gdi32.dll", ExactSpelling = true)]
+        static extern int D3DKMTCloseAdapter(ref uint handle);
+
+        volatile bool stop;
+        public void Dispose() { stop = true; } // Never block shutdown waiting for a sleeping monitor.
+
+        public static DisplayRefresh Start()
+        {
+            var observer = new DisplayRefresh();
+            try {
+                if (SystemInformation.TerminalServerSession) return null;
+                var screens = Screen.AllScreens;
+                if (screens.Length < 2 || screens.Length > 4) return null;
+                bool primary120 = false, mixed = false;
+                foreach (var screen in screens) {
+                    var mode = new DisplayMode { size = 220 };
+                    if (!EnumDisplaySettings(screen.DeviceName, -1, ref mode) || mode.frequency <= 1) return null;
+                    if (screen.Primary) primary120 = mode.frequency == 120;
+                    else if (mode.frequency != 120) mixed = true;
+                }
+                if (!primary120 || !mixed) return null;
+                foreach (var screen in screens) {
+                    var thread = new Thread(observer.Observe) { IsBackground = true, Name = "Display refresh" };
+                    thread.Start(screen.DeviceName);
+                }
+                return observer;
+            } catch (Exception) {
+                observer.Dispose();
+                return null; // Optional. A display change must not prevent the player from running.
+            }
+        }
+
+        void Observe(object device)
+        {
+            var adapter = new Adapter { name = (string)device };
+            try {
+                if (D3DKMTOpenAdapterFromGdiDisplayName(ref adapter) != 0) return;
+                try {
+                    var blank = new Blank { adapter = adapter.handle, source = adapter.source };
+                    long start = Stopwatch.GetTimestamp();
+                    int count = 0;
+                    while (!stop && D3DKMTWaitForVerticalBlankEvent(ref blank) == 0) {
+                        // A virtual or unplugged output may stop blocking. Never busy-loop on it.
+                        if ((++count & 31) != 0) continue;
+                        long now = Stopwatch.GetTimestamp();
+                        if (now - start < Stopwatch.Frequency / 50) break;
+                        start = now;
+                    }
+                } finally { D3DKMTCloseAdapter(ref adapter.handle); }
+            } catch (System.Runtime.InteropServices.ExternalException) { }
+              catch (EntryPointNotFoundException) { }
+              catch (DllNotFoundException) { }
+        }
+    }
+
     static int Play(List<string> args)
     {
+        bool direct = DirectPresentation(args);
+        bool observe = direct && !args.Contains("-idas3-no-display-waits", StringComparer.OrdinalIgnoreCase);
+        if (direct) {
+            // Unity remembers its last window mode separately from our game
+            // settings. Defer exclusive mode until the game owns focus.
+            args.Add("-screen-fullscreen"); args.Add("1");
+            args.Add("-window-mode"); args.Add("borderless");
+            args.Add("-force-gfx-direct");
+        }
         string logs = Folder(Path.Combine(User, "Logs"));
         string stem = args.Contains("-idas3-replay-viewer", StringComparer.OrdinalIgnoreCase) ? "ReplayViewer" : "Player";
         using (FileStream logLease = args.Contains("-logFile", StringComparer.OrdinalIgnoreCase) ? null : Lease(@"Logs\" + stem + ".lock", FileShare.None)) {
@@ -190,7 +303,11 @@ internal static class PortableLauncher
                 args.Add("-crash-report-folder"); args.Add(Folder(Path.Combine(User, "Crashes")));
             }
             var start = new ProcessStartInfo(SafePath(Path.Combine(Root, "InitialDUnity.bin")), Arguments(args)) { UseShellExecute = false, WorkingDirectory = Root };
-            using (var player = Process.Start(start)) { player.WaitForExit(); return player.ExitCode; }
+            using (var player = Process.Start(start))
+            using (var refresh = observe ? DisplayRefresh.Start() : null) {
+                player.WaitForExit();
+                return player.ExitCode;
+            }
         }
     }
 

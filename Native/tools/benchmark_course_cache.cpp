@@ -40,14 +40,14 @@ int main(int argc,char** argv)try{
                 app.clock.accumulator=0;
                 Mesh mesh;std::array<double,2> meshTimes{};
                 for(unsigned repeat=0;repeat<30;++repeat)for(unsigned mode=0;mode<2;++mode){
-                    const unsigned hot=(repeat+mode)&1;if(!hot)app.courseMeshCache.invalidate();
+                    const unsigned hot=(repeat+mode)&1;if(!hot){app.courseMeshCache.invalidate();app.courseInsertions.invalidate();}
                     mesh.vertices.clear();mesh.ranges.clear();const auto start=std::chrono::steady_clock::now();app.scenery(mesh,app.progress);
                     meshTimes[hot]+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
                 }
                 for(unsigned i=0;i<6;++i)if(!app.render(0))throw std::runtime_error(app.renderer.error);
                 std::array<std::vector<double>,2> times;
                 for(unsigned i=0;i<24;++i)for(unsigned j=0;j<2;++j){
-                    const unsigned hot=(i+j)&1;if(!hot)app.courseMeshCache.invalidate();
+                    const unsigned hot=(i+j)&1;if(!hot){app.courseMeshCache.invalidate();app.courseInsertions.invalidate();}
                     const auto start=std::chrono::steady_clock::now();if(!app.render(0))throw std::runtime_error(app.renderer.error);
                     times[hot].push_back(std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
                 }
@@ -56,7 +56,7 @@ int main(int argc,char** argv)try{
                 app.renderer.measureGpuFrame=true;double gpuTotal=0;
                 for(unsigned i=0;i<3;++i){double gpu=0;if(!app.render(0)||!app.renderer.readGpuMilliseconds(gpu))throw std::runtime_error(app.renderer.error);gpuTotal+=gpu;}
                 app.renderer.measureGpuFrame=false;
-                app.courseMeshCache.invalidate();
+                app.courseMeshCache.invalidate();app.courseInsertions.invalidate();
                 if(!app.render(0)||!app.renderer.saveBitmap((output/"cold.bmp").wstring()))throw std::runtime_error(app.renderer.error);
                 if(!app.render(0)||!app.renderer.saveBitmap((output/"hot.bmp").wstring()))throw std::runtime_error(app.renderer.error);
                 if(bytes(output/"cold.bmp")!=bytes(output/"hot.bmp"))throw std::runtime_error("Cached course changed App pixels");

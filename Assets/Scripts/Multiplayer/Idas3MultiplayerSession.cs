@@ -47,7 +47,10 @@ namespace Idas3.Multiplayer
         // normal online path, including rooms with car collisions switched off.
         public bool ExperimentalAuthority { get; } = true;
         public Idas3AuthorityStatus AuthorityStatus { get; private set; }
-        readonly byte[] authorityPacket=new byte[1064];
+        const int AuthorityPacketCapacity=1064;
+        readonly byte[] authorityPacket=new byte[AuthorityPacketCapacity];
+        // Main-thread receive is synchronous. Only the validated prefix is passed to native.
+        readonly byte[] incomingAuthorityPacket=new byte[AuthorityPacketCapacity];
         ulong authorityPacketFrame;
         const double AuthorityRecoveryDelay=1,AuthorityRecoveryInterval=.25,AuthorityProgressTimeout=15;
         bool authorityProgressStarted,authorityRecovering,authorityReliableFallback;
@@ -620,6 +623,8 @@ namespace Idas3.Multiplayer
             }
         }
         static void Require(bool condition,string message) { if(!condition)throw new InvalidDataException(message); }
+        // Fetching the native error allocates an 8 KiB buffer. Do it only on failure.
+        static void RequireNative(bool condition) { if(!condition)throw new InvalidDataException(Idas3Native.Error()); }
         void Receive(byte[] bytes)
         {
             if(leaving||disposing||DisconnectedFinish||state=="Leaving")return;
@@ -743,15 +748,15 @@ namespace Idas3.Multiplayer
                         }break;
                     case Packet.AuthorityInputs:
                         ulong authorityRace=r.ReadUInt64();int byteCount=r.ReadInt32();
-                        Require(byteCount>=40&&byteCount<=1064,"Invalid authority packet length.");
-                        var authorityBytes=r.ReadBytes(byteCount);Require(authorityBytes.Length==byteCount,"Truncated authority packet.");
+                        Require(byteCount>=40&&byteCount<=incomingAuthorityPacket.Length,"Invalid authority packet length.");
+                        Require(r.Read(incomingAuthorityPacket,0,byteCount)==byteCount,"Truncated authority packet.");
                         Require(m.Length-m.Position>=12,"Truncated opponent headlight state.");
                         ulong headlightSequence=r.ReadUInt64();uint headlightsEnabled=r.ReadUInt32();
                         Require(headlightSequence>0&&headlightsEnabled<=1,"Invalid opponent headlight state.");
                         if(!nativeRace||authorityRace!=raceId)break;
                         Require(ExperimentalAuthority,"Unexpected authority packet.");
-                        Require(Idas3MultiplayerNative.Idas3MultiplayerAuthorityReceive(authorityBytes,(uint)authorityBytes.Length)==1,Idas3Native.Error());
-                        Require(Idas3MultiplayerNative.Idas3MultiplayerSetRemoteHeadlights(headlightSequence,headlightsEnabled)==1,Idas3Native.Error());
+                        RequireNative(Idas3MultiplayerNative.Idas3MultiplayerAuthorityReceive(incomingAuthorityPacket,(uint)byteCount)==1);
+                        RequireNative(Idas3MultiplayerNative.Idas3MultiplayerSetRemoteHeadlights(headlightSequence,headlightsEnabled)==1);
                         ++RemoteSnapshotsReceived;
                         break;
                     case Packet.Ping:
@@ -877,7 +882,7 @@ namespace Idas3.Multiplayer
         }
         void RetireNativeRace()
         {
-            Require(nativeRace&&Idas3MultiplayerNative.Idas3MultiplayerLeave()==1,Idas3Native.Error());
+            RequireNative(nativeRace&&Idas3MultiplayerNative.Idas3MultiplayerLeave()==1);
             retiredRaceIds.Add(raceId);raceId=0;nativeRace=false;RaceReleased=false;
             localPresentationReady=loadedSent=false;
             localReady=remoteReady=remoteLoaded=releaseAck=finishSent=resultSent=remoteFinished=remoteTimeUp=false;
@@ -921,13 +926,13 @@ namespace Idas3.Multiplayer
             pendingAuthorityWinner=-3;pendingAuthorityRecord=null;AuthorityStatus=default;
             authorityProgressStarted=authorityRecovering=authorityReliableFallback=false;
             AuthorityRecoveryPacketsSent=AuthorityRecoveries=0;
-            if(ExperimentalAuthority)Require(Idas3MultiplayerNative.Idas3MultiplayerEnableAuthorityRules(raceId,RemoteSavedCar.Automatic?1:0,BoostEnabled?1:0,CollisionsEnabled?1:0)==1,Idas3Native.Error());
-            Require(Idas3Native.Idas3SceneSetPreRaceNames(Clean(transport?.LocalName),remoteName)==1,Idas3Native.Error());
+            if(ExperimentalAuthority)RequireNative(Idas3MultiplayerNative.Idas3MultiplayerEnableAuthorityRules(raceId,RemoteSavedCar.Automatic?1:0,BoostEnabled?1:0,CollisionsEnabled?1:0)==1);
+            RequireNative(Idas3Native.Idas3SceneSetPreRaceNames(Clean(transport?.LocalName),remoteName)==1);
             var localStats=RaceLocalRecord;var remoteStats=RaceRemoteRecord;
             var online = transport as Idas3EosTransport;
             ulong localAura = online?.AuraFor(online.LocalId) ?? 0;
             ulong remoteAura = online?.AuraFor(online.RemoteId) ?? 0;
-            Require(Idas3MultiplayerNative.Idas3MultiplayerSetBattlePresentation(ref localStats,ref remoteStats,localAura,remoteAura)==1,Idas3Native.Error());
+            RequireNative(Idas3MultiplayerNative.Idas3MultiplayerSetBattlePresentation(ref localStats,ref remoteStats,localAura,remoteAura)==1);
             lastHeard=Now;operationAt=Now;status=CourseDrawText+". Loading both cars, then the showcase and countdown.";
         }
         // Called on the Unity update AFTER a frame presented this race. The
@@ -1008,7 +1013,7 @@ namespace Idas3.Multiplayer
                 if(DisconnectedFinish)return;
                 if(releaseAt>0&&now>=releaseAt) {
                     if(IsHost&&!releaseAck) {Fail("Start acknowledgement was not received. Please reconnect and retry.");return;}
-                    Require(Idas3MultiplayerNative.Idas3MultiplayerSetGo(1)==1,Idas3Native.Error());
+                    RequireNative(Idas3MultiplayerNative.Idas3MultiplayerSetGo(1)==1);
                     RaceReleased=true;state="Racing";status="Race live. Car collisions "+(CollisionsEnabled?"ON":"OFF")+". Boost "+(BoostEnabled?"ON":"OFF")+". F1 opens the room.";
                 }
             }
@@ -1021,7 +1026,7 @@ namespace Idas3.Multiplayer
                 pose.yaw=Angle(previousPose.yaw,pose.yaw,t);pose.pitch=Angle(previousPose.pitch,pose.pitch,t);pose.roll=Angle(previousPose.roll,pose.roll,t);
                 pose.steering=Mathf.Lerp(previousPose.steering,pose.steering,t);pose.suspension=Vector4.Lerp(previousPose.suspension,pose.suspension,t);
                 for(int i=0;i<4;i++)pose.rotation[i]=Angle(previousPose.rotation[i],pose.rotation[i],t);
-                Require(Idas3MultiplayerNative.Idas3MultiplayerApplyRemoteSnapshot(ref pose)==1,Idas3Native.Error());
+                RequireNative(Idas3MultiplayerNative.Idas3MultiplayerApplyRemoteSnapshot(ref pose)==1);
             }
         }
         static float Angle(float a,float b,float t)=>Mathf.LerpAngle(a*Mathf.Rad2Deg,b*Mathf.Rad2Deg,t)*Mathf.Deg2Rad;
@@ -1078,7 +1083,7 @@ namespace Idas3.Multiplayer
         void AfterAuthorityFrame()
         {
             var status=new Idas3AuthorityStatus{size=96,version=1};
-            Require(Idas3MultiplayerNative.Idas3MultiplayerAuthorityStatus(ref status)==1,Idas3Native.Error());AuthorityStatus=status;
+            RequireNative(Idas3MultiplayerNative.Idas3MultiplayerAuthorityStatus(ref status)==1);AuthorityStatus=status;
             if(!CheckAuthorityProgress(status,out bool recover))return;
             // Publish each newly simulated input frame. A wall-clock 30Hz
             // threshold made a 60Hz peer predict two (sometimes three) ticks
@@ -1086,7 +1091,7 @@ namespace Idas3.Multiplayer
             if(recover||status.frame!=authorityPacketFrame||Now-lastPose>=1.0/30) {
                 authorityPacketFrame=status.frame;
                 lastPose=Now;int count=Idas3MultiplayerNative.Idas3MultiplayerAuthorityPacket(authorityPacket,(uint)authorityPacket.Length);
-                Require(count>=40&&count<=authorityPacket.Length,Idas3Native.Error());
+                RequireNative(count>=40&&count<=authorityPacket.Length);
                 // Repeat absolute lamp state with every input packet so loss cannot
                 // lose a toggle; its sequence prevents reordered packets reverting it.
                 // A bounded reliable retry carries the same verified history;
@@ -1096,7 +1101,7 @@ namespace Idas3.Multiplayer
                 if(recover)++AuthorityRecoveryPacketsSent;
             }
             var remote=new Idas3CarSnapshot{size=128,version=1};
-            Require(Idas3MultiplayerNative.Idas3MultiplayerGetRemoteSnapshot(ref remote)==1,Idas3Native.Error());RemoteSnapshot=remote;
+            RequireNative(Idas3MultiplayerNative.Idas3MultiplayerGetRemoteSnapshot(ref remote)==1);RemoteSnapshot=remote;
             if(status.winner==-3)return;
             if(IsHost&&!resultSent){
                 resultSent=true;Send(Packet.Results,w=>{w.Write(raceId);w.Write(status.winner);w.Write(status.hostFinishTicks);w.Write(status.clientFinishTicks);});
@@ -1116,7 +1121,7 @@ namespace Idas3.Multiplayer
         void AfterRaceFrame()
         {
             var pose=new Idas3CarSnapshot{size=128,version=1};
-            Require(Idas3MultiplayerNative.Idas3MultiplayerGetLocalSnapshot(ref pose)==1,Idas3Native.Error());LocalSnapshot=pose;
+            RequireNative(Idas3MultiplayerNative.Idas3MultiplayerGetLocalSnapshot(ref pose)==1);LocalSnapshot=pose;
             if(ExperimentalAuthority){AfterAuthorityFrame();return;}
             if(Now-lastPose>=1.0/30) {lastPose=Now;Send(Packet.Pose,w=>{w.Write(raceId);pose.Write(w);},false);++SnapshotsSent;}
             if(DisconnectedFinish)return;
@@ -1216,12 +1221,12 @@ namespace Idas3.Multiplayer
             ResultText=title+" — NO RESULT RECORDED — 0 POINTS AWARDED";
             status=reason;
             try {
-                Require(Idas3MultiplayerNative.Idas3MultiplayerDisconnect()==1,Idas3Native.Error());
+                RequireNative(Idas3MultiplayerNative.Idas3MultiplayerDisconnect()==1);
                 var stopped=new Idas3CarSnapshot{size=128,version=1};
                 if(Idas3MultiplayerNative.Idas3MultiplayerGetLocalSnapshot(ref stopped)==1)LocalSnapshot=stopped;
             }catch(Exception e){
                 Debug.LogError("IDAS3 neutral finish failed; ending native race safely: "+e.Message);
-                try {Require(Idas3MultiplayerNative.Idas3MultiplayerLeave()==1,Idas3Native.Error());nativeRace=false;}
+                try {RequireNative(Idas3MultiplayerNative.Idas3MultiplayerLeave()==1);nativeRace=false;}
                 catch(Exception stop){terminalFailure=new InvalidOperationException("Could not stop the disconnected native race.",stop);}
             }
             leaving=true;

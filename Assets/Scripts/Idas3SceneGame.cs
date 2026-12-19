@@ -345,6 +345,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
 
     private void ToggleFullscreen()
     {
+        gameOptions.CancelStartupFullscreen();
         if (Screen.fullScreen)
             Screen.SetResolution(windowedWidth, windowedHeight, FullScreenMode.Windowed);
         else
@@ -380,6 +381,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
             }
             if(pauseMenu.Updates.WindowVisible){EndLiveAttract();return;}
             gameOptions.Tick(Time.realtimeSinceStartupAsDouble);
+            gameOptions.TickStartupFullscreen(GameplayInputContext);
             controllerDevices.Tick(Focused && !pauseMenu.IsOpen && !multiplayerMenu.IsOpen &&
                 !raceMusicMenu.IsOpen && !controlBindings.IsCapturing && !controlBindings.SuppressInput);
             pauseMenu.FrameRate = Time.unscaledDeltaTime > 0 ? 1f / Time.unscaledDeltaTime : 0;
@@ -514,6 +516,8 @@ public sealed class Idas3SceneGame : MonoBehaviour
             Idas8HakoneTimeAttackSmoke.PrepareFrame(ref frame);
             // Diagnostic input replaces gameplay controls, never output sizing.
             frame.width = renderWidth; frame.height = renderHeight;
+            if ((frame.flags & 3u) == 1u && Status.racePhase == 2 && (Status.flags & 3u) == 0)
+                frame.flags |= Idas3FramePacing.PresentationFlags();
             if (diagnosticMode) DiagnosticSubmittedInput = frame;
             if (liveAttract!=null) {
                 bool watch=AttractOptionsAllowed && Focused && !multiplayer.InLobby && !multiplayer.Busy &&

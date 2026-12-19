@@ -27,6 +27,12 @@ public:
         if(std::string(magic.data(),magic.size())!="IDASENV1")throw std::runtime_error("Invalid environment effect data");
         read(sun_.data(),sizeof(sun_));read(pieces_.data(),sizeof(pieces_));
         for(auto& table:visibility_){unsigned count=0;read(&count,4);if(count==0||count>10000)throw std::runtime_error("Invalid sun visibility table");table.resize(count);read(table.data(),count);}
+        // Reuse the three immutable placements instead of allocating a vector
+        // for every airborne leaf on every display frame.
+        for(unsigned k=0;k<leafAssemblies_.size();++k){
+            auto& i=leafAssemblies_[k].instances.emplace_back();i.chunk=4+k;
+            i.transform={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        }
         leafModel_=std::move(leaf);flareModel_=std::move(flare);leafTextures=std::move(lt);flareTextures=std::move(ft);
     }
     void reset(){leaves_={};cursor_={};last_={};seen_={};accumulator_=0;seed_=0x4c454146;}
@@ -40,10 +46,7 @@ public:
                 if(!car.visible||(seen_[c]&&length(car.position-last_[c])>8))for(auto& p:leaves_)if(p.owner==c)p.frames=0;
                 if(car.visible){last_[c]=car.position;seen_[c]=true;}
             }
-            for(auto& p:leaves_)if(p.frames){
-                --p.frames;p.velocity*=.95f;p.velocity.y-=.0007f;p.position+=p.velocity;p.angles+=p.spin;
-                if(p.position.y<p.floor){p.position.y=p.floor;p.velocity.y=std::max(0.f,p.velocity.y);p.angles.x=p.angles.z=0;}
-            }
+            for(auto& p:leaves_)if(p.frames){--p.frames;moveLeaf(p);}
             for(unsigned c=0;c<2;++c){const auto& car=cars[c];
                 if(!car.visible||!car.grounded||car.speed<1.f)continue;
                 for(unsigned wheel=0;wheel<4;++wheel)if(vegetation(surfaces[c][wheel])){
@@ -64,9 +67,24 @@ public:
     }
     void appendLeaves(Mesh& mesh,unsigned textureBase)const{
         if(leafModel_.chunks.empty())return;
-        for(const auto& p:leaves_)if(p.frames){NativeAssembly a;auto& i=a.instances.emplace_back();i.chunk=p.chunk;
-            i.transform={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-            mesh.originalCar(leafModel_,a,p.position,p.angles.y,p.angles.x,p.angles.z,textureBase);
+        const float alpha=accumulator_>1e-9?float(accumulator_*60.):0.f;
+        for(const auto& p:leaves_)if(p.frames){
+            auto position=p.position,angles=p.angles;
+            if(alpha>0){
+                // Predict only this leaf's next pose. Spawning, recycling,
+                // expiration and random state remain entirely in advance().
+                auto next=p;
+                const bool landed=moveLeaf(next);
+                position=lerp(p.position,next.position,alpha);
+                angles=lerp(p.angles,next.angles,alpha);
+                // Landing resets accumulated spin to flat. Take the short
+                // arc instead of unwinding several turns in one frame.
+                if(landed){
+                    angles.x=lerpAngle(p.angles.x,0,alpha);
+                    angles.z=lerpAngle(p.angles.z,0,alpha);
+                }
+            }
+            mesh.originalCar(leafModel_,leafAssemblies_[p.chunk-4],position,angles.y,angles.x,angles.z,textureBase);
         }
     }
     bool sunVisible(unsigned course,bool night,bool wet,bool reverse,float progress)const{
@@ -107,7 +125,14 @@ public:
     const auto& leaves()const{return leaves_;}
     unsigned leafCount()const{unsigned count=0;for(const auto& p:leaves_)count+=p.frames!=0;return count;}
 private:
+    static bool moveLeaf(Leaf& p){
+        p.velocity*=.95f;p.velocity.y-=.0007f;p.position+=p.velocity;p.angles+=p.spin;
+        if(p.position.y>=p.floor)return false;
+        p.position.y=p.floor;p.velocity.y=std::max(0.f,p.velocity.y);p.angles.x=p.angles.z=0;
+        return true;
+    }
     NativeModel leafModel_,flareModel_;
+    std::array<NativeAssembly,3> leafAssemblies_{};
     std::array<Vec3,8> sun_{};
     std::array<FlarePiece,12> pieces_{};
     std::array<std::vector<std::uint8_t>,8> visibility_;

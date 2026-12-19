@@ -116,6 +116,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
         HudVertexCount=0;Array.Clear(hudVisible,0,hudVisible.Length);
         fixed(Vertex* current=vertices)
         fixed(Vertex* previous=priorGeometry)
+        fixed(MeshVertex* output=meshVertices)
         for(int at=0;at<frame.drawCount;){
             int key=GeometryGroup(draws[at]),start=(int)draws[at].first,end=at;
             int count=0;
@@ -132,11 +133,21 @@ public sealed class Idas3UnityUi : MonoBehaviour
             if(reuse)ReusedUiVertices+=count;
             else{
                 float minX=float.PositiveInfinity,minY=float.PositiveInfinity,maxX=float.NegativeInfinity,maxY=float.NegativeInfinity;
+                // Write directly into the upload buffer. Scrolling minimaps on
+                // imported tracks can change thousands of vertices every frame.
                 for(int k=start;k<start+count;k++){
-                    var v=vertices[k];
-                    var point=hud?new Vector3(v.x*scale+x,v.y*scale+y,0):new Vector3(v.x,v.y,0);
-                    meshVertices[k]=new MeshVertex{position=point,color=Color(v.argb),uv=new Vector2(v.u,v.v),offset=Offset(v.offsetArgb)};
-                    if(hud){minX=Mathf.Min(minX,point.x);minY=Mathf.Min(minY,point.y);maxX=Mathf.Max(maxX,point.x);maxY=Mathf.Max(maxY,point.y);}
+                    var v=current+k;
+                    var dst=output+k;
+                    float px=v->x,py=v->y;
+                    if(hud){
+                        px=px*scale+x;py=py*scale+y;
+                        if(px<minX)minX=px;if(py<minY)minY=py;
+                        if(px>maxX)maxX=px;if(py>maxY)maxY=py;
+                    }
+                    dst->position.x=px;dst->position.y=py;dst->position.z=0;
+                    dst->uv.x=v->u;dst->uv.y=v->v;
+                    dst->color=Color(v->argb);
+                    dst->offset=v->offsetArgb==0?default:Offset(v->offsetArgb);
                 }
                 Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(previous+start,current+start,(long)count*sizeof(Vertex));
                 chunk=new UiChunk{first=start,count=count,key=key,scale=scale,x=x,y=y,
@@ -309,15 +320,18 @@ public sealed class Idas3UnityUi : MonoBehaviour
     {
         if (source == null) return;
         bool visible=liveOverlay||sceneRenderer==null||sceneRenderer.ShowGameHud;
-        backgroundRequired=foregroundRequired=visible;
-        backgroundCamera.enabled=foregroundCamera.enabled=visible;
-        if(!visible)return;
+        if(!visible){
+            backgroundRequired=foregroundRequired=false;
+            if(backgroundCamera.enabled)backgroundCamera.enabled=false;
+            if(foregroundCamera.enabled)foregroundCamera.enabled=false;
+            return;
+        }
         IndexUploadCount = CommandRebuildCount = 0;
         var frame = new Frame { size = 40 };
         if (Idas3UiGetFrame(ref frame) == 0) throw new InvalidOperationException("Native UI frame unavailable");
         if (frame.drawCount > 100000 || frame.vertexCount > 1000000 || frame.width == 0 || frame.height == 0) throw new InvalidOperationException("Invalid native UI frame bounds");
-        if (draws.Length < frame.drawCount) draws = new Draw[frame.drawCount];
-        if (vertices.Length < frame.vertexCount) vertices = new Vertex[frame.vertexCount];
+        if (draws.Length < frame.drawCount) draws = new Draw[Mathf.NextPowerOfTwo((int)frame.drawCount)];
+        if (vertices.Length < frame.vertexCount) vertices = new Vertex[Mathf.NextPowerOfTwo((int)frame.vertexCount)];
         if (!CopyFrameData(frame)) throw new InvalidOperationException("UI frame transfer failed");
         LoadTextures(frame.textureCount);
         bool baselineSubmission = performanceBaseline || SubmissionCacheBaseline;
@@ -499,7 +513,8 @@ public sealed class Idas3UnityUi : MonoBehaviour
         }
         backgroundRequired=CameraStackBaseline||hasBackground;
         foregroundRequired=CameraStackBaseline||hasForeground||ArcadeMeterVisible||OrnamentVisible||(fade>>24)!=0;
-        backgroundCamera.enabled=backgroundRequired;foregroundCamera.enabled=foregroundRequired;
+        if(backgroundCamera.enabled!=backgroundRequired)backgroundCamera.enabled=backgroundRequired;
+        if(foregroundCamera.enabled!=foregroundRequired)foregroundCamera.enabled=foregroundRequired;
         backgroundCamera.targetTexture = foregroundCamera.targetTexture = source.targetTexture;
         backgroundCamera.rect = foregroundCamera.rect = renderer ? renderer.ViewportRect : new Rect(0,0,1,1);
         DrawCount = batches.Count+(ArcadeMeterVisible?arcadeHud.SpriteCount:0); UnresolvedSurfaces = frame.unresolvedSurfaces;

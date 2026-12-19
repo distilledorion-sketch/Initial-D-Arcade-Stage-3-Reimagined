@@ -312,6 +312,9 @@ void frame(UnityRuntime& r,const Idas3UnityInput& input,const Idas3UnityPedals* 
         }
         app.simulate(driver);++r.ticks;
     });else app.clock.reset();
+    const bool driving=focused&&app.race.phase==RacePhase::Running&&!app.paused&&!app.menu&&
+        !app.vsActive&&!app.authorityStalled&&!app.multiplayer.waiting&&!app.replayPlaybackActive;
+    app.clock.timePresentation(dt,driving?input.flags>>16:0u);
     if(app.messageSeconds>0){app.messageSeconds-=float(dt);if(app.messageSeconds<=0)app.message.clear();}
     if(dt>0)app.renderFps+=(float(1/dt)-app.renderFps)*.025f;
     if(r.sceneMode)Idas3UiBeginFrame(app.renderer.width,app.renderer.height);
@@ -1662,7 +1665,7 @@ int IDAS3_UNITY_CALL Idas3SceneGetPresentationTiming(Idas3PresentationTiming* ou
     *out={sizeof(*out),1};const auto& app=*r.app;
     out->simulationTicks=app.replayPlaybackActive?app.race.ticks:app.vehicle.tick;
     out->flags=app.ornamentPresentationFlags();
-    out->alpha=out->flags==1u?app.clock.alpha():1.f;
+    out->alpha=out->flags==1u?app.racePresentationAlpha():1.f;
     return 1;
 }
 int IDAS3_UNITY_CALL Idas3SceneGetGhostState(Idas3GhostState* out){
@@ -1953,7 +1956,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3MultiplayerMotionSample(double* val
     auto& r=unityRuntime();std::lock_guard lock(r.renderMutex);
     if(!r.sceneMode||!r.app||!r.app->authorityRace||!values||count!=26)return 0;
     const auto& a=*r.app;const unsigned remote=1-a.multiplayer.config.localSlot;
-    const float alpha=a.menu||a.paused||a.race.phase==RacePhase::Finished?1.f:a.clock.alpha();
+    const float alpha=a.menu||a.paused||a.race.phase==RacePhase::Finished?1.f:a.racePresentationAlpha();
     const auto pose=lerp(a.previousRival.position,a.rivalVehicle.position,alpha);
     const auto body=lerp(a.previousRivalBodyWorld,a.rivalBodyWorld,alpha);
     const auto& actor=a.authorityRace->car(remote).actor();

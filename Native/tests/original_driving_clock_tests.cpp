@@ -44,9 +44,54 @@ int main(int argc,char** argv)try{
         require(frames==expected,"30 wall seconds must retain original frame count at every display rate");
         require(std::abs(clock.accumulator-(30-expected*period))<1e-10,"Original pacing lost fractional time");
     }
-    OriginalDrivingClock paused;paused.advance(period*.75,[]{});paused.reset();
+    // Replay early/late CPU timestamps at a regular high refresh rate.
+    // Presentation can adjust, but simulation and elapsed time must match
+    // the unsmoothed reference on every input, including misses and resets.
+    for(unsigned hz100:{8000u,10000u,11988u,12000u,14400u,16500u,24000u,36000u,60000u}){
+        OriginalDrivingClock plain,filtered;
+        const double target=100./hz100;
+        int ticks=0;double last=-1,baseError=0,filteredError=0;
+        for(int i=0;i<2000;++i){
+            const double dt=target*(i%2?.92:1.08);
+            const int count=filtered.advance(dt,[]{});
+            require(plain.advance(dt,[]{})==count,"Smoothing changed simulation tick count");
+            ticks+=count;
+            filtered.timePresentation(dt,hz100);
+            require(filtered.accumulator==plain.accumulator&&filtered.alpha()==plain.alpha(),
+                    "Presentation shifted simulation time");
+            const float alpha=filtered.presentationAlpha(false);
+            require(alpha>=0&&alpha<=1&&filtered.presentationAlpha(true)==1,"Invalid pose pair");
+            const double position=(ticks+alpha)*period;
+            if(i>12){
+                require(position>last,"Camera reversed or repeated under regular VSync");
+                baseError+=std::abs(dt-target);
+                filteredError+=std::abs(position-last-target);
+            }
+            last=position;
+        }
+        require(filteredError<baseError*.25,"Short CPU-time alternation survived filtering");
+        const auto exact=[&](double dt,unsigned rate){
+            filtered.advance(dt,[]{});filtered.timePresentation(dt,rate);
+            require(filtered.presentationAlpha(false)==filtered.alpha(),"Stale timing survived a discontinuity");
+        };
+        exact(2*target,hz100);exact(.5*target,hz100);exact(target,0);exact(target,6000);
+        exact(target,12000);exact(target,14400);
+        filtered.reset();
+        require(filtered.displayOffset==0&&filtered.displayRate==0,"Reset retained display timing");
+    }
+    OriginalDrivingClock paused;paused.advance(period*1.75,[]{});paused.reset();
     require(paused.advance(period*.75,[]{})==0,"Pause accumulated stale wall time");
+    require(paused.presentationAlpha(false)==1.f,"Resume rewound the last displayed pose");
     require(paused.advance(period*.25,[]{})==1,"Resume lost fractional frame");
+    require(paused.presentationAlpha(false)<1.e-6f,"New pose pair did not resume interpolation");
+    // At 120 Hz the display can redraw both sides of several failed
+    // attempts. Never replay the last successful move on a stalled tick.
+    for(int i=0;i<10;++i){
+        paused.advance(1./120.,[]{});
+        require(paused.presentationAlpha(true)==1.f,"Waiting for network input rewound the car");
+    }
+    require(paused.advance(1./120.,[]{})==1,"Expected next accepted frame");
+    require(paused.presentationAlpha(false)==paused.alpha(),"Fresh online pose did not interpolate");
     OriginalDrivingClock stall;unsigned count=0;stall.advance(10,[&]{++count;});
     require(count==5,"Long offline stall must remain bounded to100ms at original cadence");
     OriginalDrivingClock online;count=0;

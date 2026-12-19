@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.95-community-replays.71 - December 19, 2026
+
+- Fixed a startup issue that could leave the game in borderless mode after selecting exclusive fullscreen. The game now waits for focus and verifies the switch.
+- Improved frame pacing at 120 FPS on Windows, especially with monitors running at different refresh rates. Set **Display Mode** to **Fullscreen**, **Vertical Sync** to **On** and **Frame Limit** to **120 FPS**, then restart the game. The game leaves Windows display settings alone.
+- Smoothed camera movement through turns at high frame rates, including the rearview mirror.
+- Reduced repeated work when loading roadside trees and scenery, drawing headlights and weather effects, and processing online race updates.
+- Existing cards, replays, controls and installed maps carry over. The optional track downloads are unchanged.
+
 ## 0.3.95-community-replays.70 - December 19, 2026
 
 - Live Replays now brings a randomly selected queued driver's run to the attract screen after the opening, rankings and card explanation. The view switches between course cameras and returns to the title between runs. When nobody is available, the regular demo plays.
