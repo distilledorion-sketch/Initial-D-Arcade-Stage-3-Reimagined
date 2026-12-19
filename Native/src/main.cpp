@@ -29,6 +29,7 @@
 #include "original_host_input.h"
 #include "host_steering_smoothing.h"
 #include "original_start_camera.h"
+#include "original_live_camera.h"
 #include "original_start_grid.h"
 #include "original_race_start.h"
 #include "original_offline_finish_presentation.h"
@@ -351,7 +352,7 @@ struct App {
     original::OriginalStartShowcaseCamera startShowcaseCamera;
     void loadStartPresentation(){
         if(OriginalLoadingScreen::available(root))loadingScreen.load(root);
-        if(OriginalVsBanner::available(root)){vsBanner.load(root);vsBannerLoaded=true;}
+        bindDriverNames();
         for(auto& aura:multiplayerAura)aura.load(root);
     }
     FixedClock legendVisitClock;
@@ -446,7 +447,8 @@ struct App {
     mutable bool combinedRecordsDirty=true;
     bool sharedRecordsEnabled=false;
     // Playback publishes recorded poses without stepping physics, rewards or saves.
-    bool replayPlaybackActive=false;
+    bool replayPlaybackActive=false,liveAttractPlayback=false;
+    original::OriginalLiveCamera liveCamera;
     bool diagnosticCaptureOff=false;
     bool replayDetailed=false,replayLights=false;
     ReplayDetail replayFrameData{};
@@ -904,13 +906,16 @@ struct App {
         if(adopted)status(std::to_string(adopted)+(adopted==1?" existing driver was":" existing drivers were")+
                           " copied into save files; the original save is untouched.");
     }
-    void refreshSaveFiles(){
-        if(!nameTablesLoaded){nameTables=original::OriginalNameEntryTables::load(root);nameTablesLoaded=true;}
+    void bindDriverNames(){
         if(!vsBannerLoaded&&OriginalVsBanner::available(root)){vsBanner.load(root);vsBannerLoaded=true;}
         frontend.paintSaveName=[this](std::span<std::uint32_t> pixels,int width,int height,
                 const std::string& name,float x,float y,float size,float maxWidth){
             vsBanner.paintDisplayName(pixels,width,height,name,x,y,size,maxWidth);
         };
+    }
+    void refreshSaveFiles(){
+        if(!nameTablesLoaded){nameTables=original::OriginalNameEntryTables::load(root);nameTablesLoaded=true;}
+        bindDriverNames();
         adoptLegacyDrivers();
         saveSlots.reload();
         for(unsigned i=0;i<LocalSaveSlots::count;++i){
@@ -2032,7 +2037,7 @@ struct App {
             }
             else if(importedCourse)importedCourse->resetRules(originalRace,reverse,spawn.position);
             else originalRace.reset(root,{condition,2,wet?1u:0u},originalCoordinate,spawn.position);
-            if(battle||multiplayer.active)battleMetrics=importedCourse?importedCourse->battleMetrics(reverse):original::OriginalBattleMetrics::load(root,condition);
+            if(battle||multiplayer.active||liveAttractPlayback)battleMetrics=importedCourse?importedCourse->battleMetrics(reverse):original::OriginalBattleMetrics::load(root,condition);
         }
         if(!originalHandling)audio.useDevelopmentEngine();
         texturesPending=true;
@@ -2186,7 +2191,7 @@ struct App {
             bool launch=false;
             if(mouseStart||input.key(VK_RETURN)||input.button(XINPUT_GAMEPAD_A)||input.button(XINPUT_GAMEPAD_START)){
                 mouseStart=false;
-                if(frontend.inputReady()&&frontend.stage!=FrontendStage::Name&&frontend.stage!=FrontendStage::TuningCourse)audio.playMenuCue(frontend.unsupportedModeSelected()?OriginalMenuCue::Back:OriginalMenuCue::Confirm);
+                if(frontend.inputReady()&&frontend.stage!=FrontendStage::Title&&frontend.stage!=FrontendStage::Name&&frontend.stage!=FrontendStage::TuningCourse)audio.playMenuCue(frontend.unsupportedModeSelected()?OriginalMenuCue::Back:OriginalMenuCue::Confirm);
                 launch=frontend.confirm();menuRepeatWait=.32;
             }
             if(input.key(VK_F5)&&!frontend.saveDeleteOpen&&!inspectionVisit&&frontend.stage!=FrontendStage::SavedData){audio.playMenuCue(OriginalMenuCue::Confirm);frontend.gameMode=original::OriginalGameMode::TimeAttack;frontend.course=3;frontend.reverse=false;frontend.wet=false;launch=true;}
@@ -3798,7 +3803,10 @@ struct App {
         // completed. Enter upgrades here before Choose a Mode accepts input.
         if(fullTuneSelecting&&frontend.stage==FrontendStage::Title)fullTuneSelecting=false;
         if(fullTuneSelecting&&frontend.stage==FrontendStage::Mode){beginSelectedFullTune();return render(0);}
-        for(const auto& event:frontend.takeAttractAudioEvents())audio.attract(event.child,event.sourceFrame,event.finished);
+        for(const auto& event:frontend.takeAttractAudioEvents()){
+            audio.attract(event.child,event.sourceFrame,event.finished);
+            if(event.startAccepted)audio.playAttractStart();
+        }
         for(const auto& command:frontend.takeSelectionMusicCommands())audio.selection(command);
         renderer.nearClip=1.f;renderer.farClip=5000;renderer.fitOriginalViewport=false;renderer.overrideClearColor=false;
         if(frontend.stage==FrontendStage::Car&&frontend.selectedColor()!=previousColor)audio.playMenuCue(OriginalMenuCue::Change);
@@ -4679,6 +4687,7 @@ struct App {
             drawCar.position=menu||paused||race.phase==RacePhase::Finished?importedRoadPresentation.position():lerp(previousImportedActor,importedRoadPresentation.position(),alpha);
         Vec3 target;
         float chaseFraction=0;
+        bool liveNoseView=false;
         if(menu){
             const Vec3 desired=drawCar.position-forward(drawCar.yaw)*6.3f+right(drawCar.yaw)*7.2f+Vec3{0,3.1f,0};
             target=drawCar.position+Vec3{0,.72f,0};renderer.verticalFieldOfView=.95f;
@@ -4686,7 +4695,12 @@ struct App {
         }else if(replayPlaybackActive){
             const auto heading=forward(drawCar.yaw);
             const auto center=drawCar.position+Vec3{0,1.0f,0};
-            if(replayCameraMode==1){
+            if(liveAttractPlayback){
+                const auto pose=liveCamera.evaluate(battleMetrics.positionFraction(originalCoordinate),
+                    replayLastTick,drawCar.position,drawCar.yaw,bodyPitch,bodyRoll,course,segment);
+                camera=pose.eye;target=pose.target;renderer.cameraUp=pose.up;
+                renderer.verticalFieldOfView=pose.fov;liveNoseView=pose.hideBody;
+            }else if(replayCameraMode==1){
                 const auto& frame=replayBumperFrame(drawCar);
                 camera=frame.eye;target=frame.target;renderer.cameraUp=frame.up;
                 renderer.verticalFieldOfView=frame.verticalFieldOfView;
@@ -4695,7 +4709,7 @@ struct App {
             else if(replayCameraMode==2){camera=center-heading*3.f+Vec3{0,24.f,0};target=center;}
             else if(replayCameraMode==3){camera=center-forward(drawCar.yaw+replayOrbit)*8.f+Vec3{0,3.f,0};target=center;}
             else{camera=center-heading*7.f+Vec3{0,2.f,0};target=center+heading*9.f;}
-            if(replayCameraMode!=1){renderer.cameraUp={0,1,0};renderer.verticalFieldOfView=.95f;}
+            if(!liveAttractPlayback&&replayCameraMode!=1){renderer.cameraUp={0,1,0};renderer.verticalFieldOfView=.95f;}
             renderer.projectionAspect=0;renderer.nearClip=.15f;
         }else if(originalHandling&&originalCamera.ready()){
             const float a=paused||race.phase==RacePhase::Finished?1.f:alpha;
@@ -4735,7 +4749,7 @@ struct App {
         // Local main-view lens adjustment, after the authored/dynamic camera
         // chooses its FOV. Keep 100% bit-identical and leave the independently
         // authored rear-view, showcase and menu projections untouched.
-        if(!menu&&!vsActive&&cameraFovPercent!=100){
+        if(!menu&&!vsActive&&!liveAttractPlayback&&cameraFovPercent!=100){
             const float authoredAperture=std::tan(renderer.verticalFieldOfView*.5f);
             renderer.verticalFieldOfView=std::clamp(2.f*std::atan(authoredAperture*
                 (float(cameraFovPercent)/100.f)),pi/6.f,2.f*pi/3.f);
@@ -4747,7 +4761,10 @@ struct App {
         const float drawPitch=bodyAngles.pitch,drawRoll=bodyAngles.roll;
         const Vec3 bodyPosition=originalHandling?lerp(previousPlayerBodyWorld,playerBodyWorld,poseAlpha):drawCar.position+Vec3{0,originalCarRideHeight(unsigned(frontend.car)),0};
         const float aspect=renderer.projectionAspect>0?renderer.projectionAspect:float(renderer.width)/std::max(1,renderer.height);
-        bool drawPlayerBody=menu||vsActive||(replayPlaybackActive&&replayCameraMode!=1);
+        bool drawPlayerBody=menu||vsActive||(replayPlaybackActive&&replayCameraMode!=1&&!liveNoseView);
+        if(liveAttractPlayback&&!liveNoseView)
+            playerCameraBounds.protect(camera,target,renderer.nearClip,renderer.verticalFieldOfView,aspect,
+                bodyPosition,drawCar.yaw,drawPitch,drawRoll);
         if(!menu&&!vsActive&&!replayPlaybackActive&&chaseFraction>.0001f){
             drawPlayerBody=true;
             if(chaseFraction<.9999f){
@@ -4769,7 +4786,7 @@ struct App {
         const auto rivalYawAtFrame=lerpAngle(previousRival.yaw,rivalVehicle.yaw,poseAlpha);
         const auto rivalAnglesAtFrame=interpolateCarBodyAngles({previousRivalPitch,previousRivalRoll},{rivalPitch,rivalRoll},poseAlpha);
         const bool protectDrivingCamera=rivalVisible&&!menu&&!vsActive&&(!replayPlaybackActive||replayCameraMode<=1);
-        if(protectDrivingCamera){
+        if(protectDrivingCamera||(liveAttractPlayback&&rivalVisible)){
             rivalCameraBounds.protect(camera,target,renderer.nearClip,renderer.verticalFieldOfView,aspect,
                 rivalBodyAtFrame,rivalYawAtFrame,rivalAnglesAtFrame.pitch,rivalAnglesAtFrame.roll);
         }
@@ -4783,7 +4800,10 @@ struct App {
             NativeAssembly background;if(catalogScenery)background=courseScene.backgroundAssembly(camera);else background.instances.push_back(originalAkinaBackgroundInstance(camera));
             mesh.originalBackground(originalBackgroundModel,background,std::uint32_t(originalCourseTextures.size()));
         }
-        scenery(mesh,menu?trackStart:replayPlaybackActive&&replayCameraMode==4?course.project(camera).sample.distance:progress);
+        float sceneryAt=menu?trackStart:progress;
+        if(!menu&&replayPlaybackActive&&replayCameraMode==4)
+            sceneryAt=liveAttractPlayback?liveCamera.sceneryDistance(course,camera):course.project(camera).sample.distance;
+        scenery(mesh,sceneryAt);
         if(courseCrows)mesh.originalCar(courseCrows->model,courseCrows->assembly(),{0,0,0},0,crowTextureBase);
         if(hasOriginalScenery)for(auto i=courseRangeBegin;i<mesh.ranges.size();++i)mesh.ranges[i].courseLighting=true;
         std::array<DrivingEffects::Car,2> effectCars{};
@@ -5089,7 +5109,7 @@ struct App {
             unityUiClear(vsPixels.data(),renderer.width,renderer.height);
             vsBanner.paint(vsPixels,renderer.width,renderer.height);
             overlay=vsPixels.data();
-        }else overlay=hud.paint(state);
+        }else if(!liveAttractPlayback)overlay=hud.paint(state);
         return renderer.draw(mesh,camera,target,night,wet,overlay,false,nullptr,rearView?&*rearView:nullptr);
     }
 };

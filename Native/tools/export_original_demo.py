@@ -3,6 +3,7 @@
 import argparse,hashlib,json,struct,subprocess
 from pathlib import Path
 from extract_original_models import read_payload
+from camera_tables import export_live_cameras
 
 CANONICAL='efda831f1212db54cc2e4ba53424fe390f91b2daabb07e93c1e389c3736d0335'
 from arcade_program import identify, JAPANESE
@@ -14,6 +15,7 @@ def main():
     image=a.image.read_bytes();layout=identify(image)
     def words(at,n):return struct.unpack_from('<'+'I'*n,image,at-0xc020000)
     root=a.project/'data/original_assets/attract/demo';root.mkdir(parents=True,exist_ok=True)
+    export_live_cameras(a.hostfs/'binary', root.parent/'live_cameras.bin')
     evidence=a.project/'verification/original-demo';evidence.mkdir(parents=True,exist_ok=True)
     sources={};banks={}
     for src,dst in [('o_advcg.bin.nz','actors.bin'),('o_advcg.tbl','shots.bin'),('o_camadv.bin.nz','cameras.bin')]:

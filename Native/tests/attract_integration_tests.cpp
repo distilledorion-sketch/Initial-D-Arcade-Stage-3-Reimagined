@@ -40,9 +40,29 @@ int main(int argc,char**argv)try{
         }
         if(f.attractChild()==12&&f.attractFrame()==150){require(f.rankingState().events.drawCar,"Ranking never creates top car");rankingChecked=true;}
     }
-    require(route==std::vector<unsigned>({3,4,5,6,7,8,11,12,3}),"Full original attract route disconnected");
+    require(route==std::vector<unsigned>({3,4,5,6,7,8,12,11,3}),"Opening, rankings, card and offline fallback disconnected");
     require(gasChecked&&rankingChecked&&demoChecked&&demoEndingChecked,"Attract owner or final demo pose skipped");
     require(logoStarts==1&&demoStarts==2&&demoStops==1,"Source audio events lost or repeated");
+    using Phase=Frontend::LiveAttractPhase;
+    bool buffered=false;
+    for(unsigned i=0;i<4500&&f.liveAttractPhase()!=Phase::Ready;++i){
+        if(f.liveAttractPhase()==Phase::Buffer){
+            require(f.attractChild()==11,"Live discovery interrupted the opening");buffered=true;
+        }
+        f.advance(.15);consume();
+    }
+    require(buffered&&f.attractChild()==11&&f.liveAttractPhase()==Phase::Ready,"Live handoff missed at low FPS");
+    for(int visit=0;visit<3;++visit){
+        f.finishLiveAttract();consume();
+        for(unsigned i=0;i<=900;++i){
+            require(f.attractChild()==8&&f.attractFrame()==i&&f.liveAttractPhase()==Phase::Buffer,
+                "Title shortened or extra screen between live races");
+            f.advance(1./60.);consume();
+        }
+        require(f.liveAttractPhase()==Phase::Ready,"Next driver did not get a live slot");
+    }
+    f.advance(1./60.);consume();
+    require(f.attractChild()==12&&f.liveAttractPhase()==Phase::Inactive,"Empty live slot did not resume rankings");
     // Entry and first demo update intentionally duplicate frame0; mixer deduplicates.
     for(unsigned desired:{3u,4u,5u,6u,7u,8u,11u,12u}){
         f.stage=FrontendStage::Make;f.advance(0);f.stage=FrontendStage::Title;f.advance(0);
@@ -55,6 +75,9 @@ int main(int argc,char**argv)try{
         // choosing a file is what rebinds the per-file stores and moves the
         // stage on, so the walk into the game runs through it.
         f.advance(1./60.);require(f.stage==FrontendStage::SaveSelect,"Cannot enter game from attract owner");
+        f.advance(6./60.);
+        unsigned revs=0;for(const auto& e:f.takeAttractAudioEvents())revs+=e.startAccepted;
+        require(revs==1,"Start must produce exactly one rev from every attract screen");
         f.confirm();require(f.takeSaveFileChosen(),"Save file choice never reaches the host");
     }
     std::cout<<"PASS all8 attract owners, full loop, camera/data clock, audio events, widescreen conversation and Start during every owner\n";

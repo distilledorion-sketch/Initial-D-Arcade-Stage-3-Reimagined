@@ -126,19 +126,25 @@ constexpr int trackListX=24,trackListY=80,trackListWidth=196,trackRowPitch=36;
 constexpr int optionX=239,optionY=270,optionWidth=376,optionPitch=38,optionHeight=31;
 constexpr int optionSplit=optionX+89,optionSecond=optionSplit+(optionX+optionWidth-optionSplit)/2;
 constexpr int actionY=410,actionH=34;
-constexpr std::uint32_t menuInk=0xff0b0c0fu,menuPanel=0xff191b21u,menuEdge=0xff383b44u,
-    menuRaised=0xff30333du,menuAccent=0xffde1f34u,menuWhite=0xfff5f5f8u,menuMuted=0xffa4a8b2u;
+// Custom screens start on a black canvas. Match the Unity overlays without
+// changing the palette of the original menus or their captured artwork.
+constexpr std::uint32_t menuInk=0xff000000u,menuPanel=0xff090909u,menuEdge=0xff383838u,
+    menuRaised=0xff171717u,menuAccent=0xffed2a34u,menuWhite=0xffffffffu,menuMuted=0xffccccccu;
 void menuRect(std::vector<std::uint32_t>& canvas,int w,int h,int x,int y,int rw,int rh,std::uint32_t color){
     if(unityUiEnabled()){unityUiSolid(canvas.data(),w,h,float(x),float(y),float(rw),float(rh),color);return;}
     const int x0=std::clamp(x,0,w),x1=std::clamp(x+rw,0,w);
     for(int row=std::max(y,0);row<std::min(y+rh,h);++row)
         std::fill(canvas.begin()+row*w+x0,canvas.begin()+row*w+x1,color);
 }
+void menuBorder(std::vector<std::uint32_t>& canvas,int w,int h,int x,int y,int rw,int rh,std::uint32_t color){
+    menuRect(canvas,w,h,x,y,rw,1,color);menuRect(canvas,w,h,x,y+rh-1,rw,1,color);
+    menuRect(canvas,w,h,x,y,1,rh,color);menuRect(canvas,w,h,x+rw-1,y,1,rh,color);
+}
 }
 void Frontend::drawModsTile(int w,int h,float x,float y,float scale){
     const int left=int(x-48*scale),top=int(y-32*scale);
     menuRect(pixels,w,h,left,top,int(96*scale),int(64*scale),menuPanel);
-    menuRect(pixels,w,h,left,top,int(96*scale),int(4*scale),menuAccent);
+    menuBorder(pixels,w,h,left,top,int(96*scale),int(64*scale),menuAccent);
     const float size=21*scale;
     menuFont.paint(pixels,w,h,"MODS",x-menuFont.width("MODS",size)*.5f,y-size*.56f,size,menuWhite);
 }
@@ -158,7 +164,8 @@ void Frontend::drawModsPicker(int w,int h,const std::vector<int>& courses){
         if(measure>limit)size*=limit/measure;
         menuFont.paint(pixels,w,h,text,float(x),float(y),size,color);
     };
-    box(12,16,616,444,menuInk);box(12,16,616,3,menuAccent);
+    const auto frame=[&](int x,int y,int rw,int rh,std::uint32_t color){menuBorder(pixels,w,h,x,y,rw,rh,color);};
+    box(12,16,616,444,menuInk);frame(12,16,616,444,menuAccent);
     label("MOD TRACKS",24,27,26,menuWhite,330);
     // The music prompt uses the right side of this header in the Unity player.
     box(24,66,591,1,menuEdge);
@@ -173,7 +180,7 @@ void Frontend::drawModsPicker(int w,int h,const std::vector<int>& courses){
         const bool selected=course==id;
         const bool supported=communityLeaderboardCourse(unsigned(id));
         box(trackListX,y,trackListWidth,32,selected?menuRaised:menuPanel);
-        if(selected)box(trackListX,y,3,32,menuAccent);
+        if(selected)frame(trackListX,y,trackListWidth,32,menuAccent);
         label(importedCourseDefinition(id).name,trackListX+10,y+(supported?1:7),15,selected?menuWhite:menuMuted,trackListWidth-18);
         if(supported)label("COMMUNITY LEADERBOARD SUPPORT",trackListX+10,y+18,10,0xffff646du,trackListWidth-18);
     }
@@ -182,15 +189,17 @@ void Frontend::drawModsPicker(int w,int h,const std::vector<int>& courses){
     const auto row=[&](int index,ModsFocus focus,std::string_view title,std::string_view first,std::string_view second,bool value,bool locked){
         const int y=optionY+index*optionPitch;
         box(optionX,y,optionWidth,optionHeight,menuPanel);
-        if(modsFocus==focus)box(optionX,y,3,optionHeight,menuAccent);
         label(title,optionX+9,y+8,12,menuMuted,75);
         for(int i=0;i<2;++i){
             const int x=i?optionSecond:optionSplit,right=i?optionX+optionWidth:optionSecond;
             const bool chosen=bool(i)==value;
-            box(x,y,right-x-1,optionHeight,chosen?(modsFocus==focus?menuAccent:menuRaised):menuPanel);
+            if(chosen){
+                box(x,y,right-x-1,optionHeight,menuRaised);
+                frame(x,y,right-x-1,optionHeight,modsFocus==focus?menuAccent:menuEdge);
+            }
             const auto text=i?second:first;
             const float size=std::min(14.f,14.f*(right-x-8)/std::max(1.f,menuFont.width(text,14)));
-            label(text,x+int((right-x-menuFont.width(text,size))*.5f),y+6,size,locked&&!chosen?menuEdge:chosen?menuWhite:menuMuted,float(right-x-5));
+            label(text,x+int((right-x-menuFont.width(text,size))*.5f),y+6,size,locked&&!chosen?0xff888888u:chosen?menuWhite:menuMuted,float(right-x-5));
         }
     };
     auto route=originalCoursePresentationCondition(unsigned(course)*2);
@@ -200,7 +209,8 @@ void Frontend::drawModsPicker(int w,int h,const std::vector<int>& courses){
     row(1,ModsFocus::Surface,"SURFACE","DRY","WET",wet,false);
     row(2,ModsFocus::Time,"TIME","DAY","NIGHT",night,courseRequiresNight(unsigned(course)));
     box(trackListX,actionY,82,actionH,menuPanel);label("BACK",39,actionY+7,15,menuWhite,65);
-    box(optionX,actionY,optionWidth,actionH,modsFocus==ModsFocus::Start?menuAccent:menuRaised);
+    box(optionX,actionY,optionWidth,actionH,menuPanel);
+    frame(optionX,actionY,optionWidth,actionH,modsFocus==ModsFocus::Start?menuAccent:menuEdge);
     label("START RACE",optionX+int((optionWidth-menuFont.width("START RACE",17))*.5f),actionY+5,17,menuWhite,optionWidth);
 }
 bool Frontend::coursePointer(float x,float y,bool click){
@@ -340,7 +350,7 @@ Frontend::Bank& Frontend::bank(const std::string& name) {
     Bank loaded{NativeModel::load(folder/(name+".idasmesh")),NativeTextureBank::load(folder/"textures"/"textures.idastex")};
     if(name=="v3sV00wait"){
         for(auto& chunk:loaded.model.chunks)orderOpponentTable(chunk);
-    }else if(name=="select01"||name=="selvswait"){
+    }else if(name=="select01"||name=="selvswait"||name=="adv_replay2"){
         for(auto& chunk:loaded.model.chunks)std::stable_sort(chunk.batches.begin(),chunk.batches.end(),[](const auto& a,const auto& b){
             const auto depth=[](const auto& batch){return batch.vertices.empty()?0.f:batch.vertices.front().position.z;};
             return depth(a)<depth(b);
@@ -705,6 +715,8 @@ void Frontend::synchronizeStage(){
     synchronizeSelectionMusicStage();
     if(stageInitialized&&observedStage==stage)return;
     modsFocus=ModsFocus::Closed;
+    const bool acceptedStart=stageInitialized&&observedStage==FrontendStage::Title&&
+        stage==FrontendStage::SaveSelect&&attractExit.finishFlag28;
     observedStage=stage;stageInitialized=true;carFrame=0;carConfirmationFrame=-1;selectionExitFrame=-1;
     if(stage!=FrontendStage::TuningCourse)savedCarTuningCourse=false;
     if(stage!=FrontendStage::Transmission)savedCarTransmission=savedTransmissionReturnToCar=false;
@@ -714,8 +726,8 @@ void Frontend::synchronizeStage(){
     transmissionConfirmPending=false;
     tuningCourseConfirmPending=false;
     modeConfirmPending=false;
-    if(stage==FrontendStage::Title){attractExit={};titleConfirmPending=false;titleExitBlack=false;enterAttractChild(3);}
-    else attractAudioEvents.push_back({~0u,0,false});
+    if(stage==FrontendStage::Title){attractExit={};titleConfirmPending=false;titleExitBlack=false;nextAttractScript=0;enterAttractChild(3);}
+    else attractAudioEvents.push_back({~0u,0,false,acceptedStart});
     if(stage==FrontendStage::Make){
         makerTransition={};
         makerTransition.selected440=std::uint32_t(std::find(makeDisplayOrder.begin(),makeDisplayOrder.end(),make)-makeDisplayOrder.begin());
@@ -766,7 +778,22 @@ void Frontend::synchronizeStage(){
         tuningPresentation->reset(tuningCourseMenu,battleProfile);
     }
 }
+Frontend::LiveAttractPhase Frontend::liveAttractPhase()const{
+    if(stage!=FrontendStage::Title||titleConfirmPending||titleExitBlack)return LiveAttractPhase::Inactive;
+    if(liveHandoff)return LiveAttractPhase::Ready;
+    // Leave time to discover a driver and buffer their poses during the
+    // last lines of the conversation or the title between broadcasts.
+    if(liveReturnTitle||(attractChildId==11&&gasstand.state().message>=10))return LiveAttractPhase::Buffer;
+    return LiveAttractPhase::Inactive;
+}
+void Frontend::finishLiveAttract(){
+    if(!liveHandoff||stage!=FrontendStage::Title)return;
+    enterAttractChild(8);
+    liveReturnTitle=true;
+    nextAttractScript=0;
+}
 void Frontend::enterAttractChild(unsigned child){
+    liveHandoff=liveReturnTitle=false;
     attractChildId=child;titleFrame=0;titleFade=0;previousKey.clear();rankingInput={};
     if(child>=3&&child<=5)attractCards.reset(child);
     else if(child==6||child==8){attractTitle={};attractTitle.child=child;titleFade=child==6?0xff000000:0;}
@@ -778,6 +805,9 @@ void Frontend::enterAttractChild(unsigned child){
     attractAudioEvents.push_back({child,0,false});
 }
 void Frontend::advanceAttractChild(){
+    // A live viewer parks this frontend on the completed fade. If nobody
+    // took that slot, the next tick continues the regular sequence.
+    if(liveHandoff){enterAttractChild(attractChildId==8?12:3);return;}
     const unsigned oldFrame=attractChildId>=3&&attractChildId<=5?attractCards.frame():titleFrame;
     attractAudioEvents.push_back({attractChildId,oldFrame,false});
     bool completed=false;
@@ -797,6 +827,9 @@ void Frontend::advanceAttractChild(){
     }else if(attractChildId==12){rankingPlayback.step(rankingData(),rankingInput);rankingInput={};completed=rankingPlayback.completed();}
     ++titleFrame;
     if(completed){
+        if(attractChildId==11||liveReturnTitle){liveHandoff=true;return;}
+        if(attractChildId==8){enterAttractChild(12);return;}
+        if(attractChildId==12){enterAttractChild(11);return;}
         const auto completion=original::originalAttractCompletion(attractChildId,false,false);
         const unsigned next=completion.requestedChild<0?*original::originalAttractNextChild(attractChildId,0):unsigned(completion.requestedChild);
         enterAttractChild(next);
@@ -853,6 +886,7 @@ void Frontend::advance(double seconds,bool modeCovered) {
             if(events.finishRequested){stage=FrontendStage::SaveSelect;synchronizeStage();return true;}
             if(!events.skipChildUpdate&&!events.clearBackgroundBlack){
                 advanceAttractChild();
+                if(liveHandoff)return true; // Offer exactly one transition even on a long host frame.
             }
             return false;
         }
@@ -1307,7 +1341,8 @@ void Frontend::draw(const std::string& name,int chunk,int width,int height,float
     placement.offsetX=(float(width)-640.f*fit)*.5f+x*fit;
     placement.offsetY=(float(height)-480.f*fit)*.5f+y*fit;
     placement.invertY=true; placement.authoredHeight=0; placement.opacity=opacity;
-    placement.defaultOriginalUiColors=true;
+    // LIVE has an authored vertex gradient behind the wordmark.
+    placement.defaultOriginalUiColors=name!="adv_replay2";
     compositeOriginalMenuChunk(pixels,width,height,selected.textures,selected.model.chunks[std::size_t(chunk)],placement);
 }
 void Frontend::paintMenuMargins(std::span<std::uint32_t> target,int width,int height)const{
@@ -1365,6 +1400,34 @@ const std::vector<std::uint32_t>& Frontend::paint(int width,int height) {
     displayedBackdropFrame=menuBackdropFrame;
     return displayPixels;
 }
+void Frontend::paintLiveAttract(const std::string& name,int level,int announce){
+    // The linked cabinet uses the second model in adv_replay. Keep its
+    // original canvas, including the two different regional banner layouts.
+    constexpr int width=640,height=480;
+    const std::string model="adv_replay2";
+    const auto& live=bank(model);
+    if(live.model.chunks.size()!=18||!paintSaveName)throw std::runtime_error("Missing live replay artwork");
+    const bool japan=live.textures.size()==7;
+    pixels.resize(width*height);
+    unityUiClear(pixels.data(),width,height);
+    for(int chunk:{0,1,2})draw(model,chunk,width,height);
+    paintSaveName(pixels,width,height,name,82,42,18,108);
+    float x=276;
+    for(char digit:std::to_string(level)){
+        draw(model,8+int(digit-'0'),width,height,x,43,japan?.5f:.45f);
+        x+=japan?15:10;
+    }
+    if(announce){
+        draw(model,5,width,height);
+        if(announce==1)draw(model,3,width,height);
+        draw(model,4,width,height);
+        paintSaveName(pixels,width,height,name,105,124,18,japan?74:87);
+    }
+    const auto& freePlay=creditSprites.sprites.at(17);
+    SpritePlacement credit;credit.scale=1.f;
+    compositeOriginalSprite(pixels,width,height,creditTextures.at(freePlay.texture),freePlay,credit);
+    unityUiSubmit(pixels.data(),width,height,false,false,true);
+}
 void Frontend::paintAttractPrompts(std::span<std::uint32_t> target,int width,int height)const{
     if(stage!=FrontendStage::Title||!gasstandLoaded)return;
     const float fit=std::min(width/640.f,height/480.f),ox=(width-640.f*fit)*.5f,oy=(height-480.f*fit)*.5f;
@@ -1405,21 +1468,11 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
             int(saveDeleteOpen),saveDeleteSelected,int(saveDeleteFailed),
             int(saveFiles.at(std::size_t(saveSelected)).level)};
         if(key==previousKey)return pixels;previousKey=key;++canvasRevision;
-        constexpr std::uint32_t ink=0xff0b0c0fu,panel=0xff16181du,raised=0xff22242au;
-        constexpr std::uint32_t edge=0xff41444cu,red=0xffde2331u,white=0xfff4f4f6u,muted=0xffa4a6afu;
-        pixels.assign(std::size_t(width)*height,0xff050607u);unityUiClear(pixels.data(),width,height,0xff050607u);
-        // All backing geometry also reaches Unity's captured triangle list.
-        const auto fill=[&](int x,int y,int w,int h,std::uint32_t argb){
-            if(unityUiEnabled()){
-                unityUiSolid(pixels.data(),width,height,float(x),float(y),float(w),float(h),argb);return;
-            }
-            for(int yy=std::max(0,y);yy<std::min(height,y+h);++yy)
-                for(int xx=std::max(0,x);xx<std::min(width,x+w);++xx)
-                    pixels[std::size_t(yy)*width+xx]=argb;
-        };
-        const auto frame=[&](int x,int y,int w,int h,std::uint32_t argb){
-            fill(x,y,w,1,argb);fill(x,y+h-1,w,1,argb);fill(x,y,1,h,argb);fill(x+w-1,y,1,h,argb);
-        };
+        constexpr auto ink=menuInk,panel=menuPanel,raised=menuRaised;
+        constexpr auto edge=menuEdge,red=menuAccent,white=menuWhite,muted=menuMuted;
+        pixels.assign(std::size_t(width)*height,ink);unityUiClear(pixels.data(),width,height,ink);
+        const auto fill=[&](int x,int y,int w,int h,std::uint32_t argb){menuRect(pixels,width,height,x,y,w,h,argb);};
+        const auto frame=[&](int x,int y,int w,int h,std::uint32_t argb){menuBorder(pixels,width,height,x,y,w,h,argb);};
         const auto text=[&](std::string_view value,float x,float y,float size,std::uint32_t color,float maxWidth=1000.f){
             const float measured=font.width(value,size);
             if(measured>maxWidth)size*=maxWidth/measured;
@@ -1430,7 +1483,7 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
         const auto& chosen=saveFiles[std::size_t(std::clamp(saveSelected,0,int(saveFiles.size())-1))];
         const auto used=std::count_if(saveFiles.begin(),saveFiles.end(),[](const auto& file){return file.used;});
 
-        fill(24,18,592,446,ink);frame(24,18,592,446,edge);fill(24,18,592,3,red);
+        fill(24,18,592,446,ink);frame(24,18,592,446,red);
         text(tr("SAVE SELECT"),42,31,30,white);
         text(tr("INITIAL D / SELECT A DRIVER"),43,73,11,muted);
         const auto count=std::to_string(used)+" / "+std::to_string(saveFiles.size())+" "+std::string(tr("USED"));
@@ -1443,7 +1496,6 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
             const int y=listY+int(i)*pitch;
             fill(listX,y,listW,rowH,selected?raised:panel);
             frame(listX,y,listW,rowH,selected?red:edge);
-            if(selected)fill(listX,y,3,rowH,red);
             text(number(i+1),listX+13,float(y+13),20,selected?white:muted);
             if(file.used&&paintSaveName&&std::any_of(file.name.begin(),file.name.end(),[](unsigned char c){return c>=128;}))
                 paintSaveName(pixels,width,height,file.name,listX+50,float(y+9),20,listW-64);
@@ -1451,7 +1503,7 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
             text(file.used?file.car:tr("EMPTY SLOT"),listX+51,float(y+30),11,muted,listW-65);
         }
 
-        fill(310,110,288,316,panel);fill(310,110,3,43,red);
+        fill(310,110,288,316,panel);
         text(chosen.used?tr("LAST USED CAR"):std::string(tr("FILE"))+" "+number(unsigned(saveSelected+1)),326,119,10,muted);
         if(chosen.used){
             text(chosen.car,326,135,21,white,256);
@@ -1472,13 +1524,13 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
             if(saveActionsOpen){
                 for(int action=0;action<2;++action){
                     const int x=326+action*133;const bool selected=saveActionSelected==action;
-                    fill(x,365,123,30,selected?red:raised);frame(x,365,123,30,selected?white:edge);
+                    fill(x,365,123,30,selected?raised:panel);frame(x,365,123,30,selected?red:edge);
                     const std::string_view label=action==0?tr("CONTINUE"):tr("CHANGE CAR");
                     text(label,x+(123-font.width(label,13))*.5f,373,13,white);
                 }
                 {
                     const int x=326;const bool selected=saveActionSelected==2;
-                    fill(x,399,123,26,selected?red:raised);frame(x,399,123,26,selected?white:edge);
+                    fill(x,399,123,26,selected?raised:panel);frame(x,399,123,26,selected?red:edge);
                     const auto label=tr("DELETE SAVE");
                     text(label,x+(123-font.width(label,12))*.5f,406,12,white);
                 }
@@ -1496,14 +1548,14 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
             text(tr(action),x,451,11,muted);x+=font.width(tr(action),11)+25;
         }
         if(saveDeleteOpen){
-            fill(154,162,332,166,ink);frame(154,162,332,166,edge);fill(154,162,332,3,red);
+            fill(154,162,332,166,ink);frame(154,162,332,166,red);
             text(tr("ARE YOU SURE?"),320-font.width(tr("ARE YOU SURE?"),25)*.5f,186,25,white);
             const auto label=std::string(tr("DELETE SAVE"))+" "+number(unsigned(saveSelected+1));
             text(label,320-font.width(label,12)*.5f,224,12,muted);
             if(saveDeleteFailed)text(tr("COULD NOT DELETE SAVE"),320-font.width(tr("COULD NOT DELETE SAVE"),10)*.5f,249,10,red);
             for(int choice=0;choice<2;++choice){
                 const int buttonX=180+choice*152;const bool selected=saveDeleteSelected==choice;
-                fill(buttonX,270,128,36,selected?red:raised);frame(buttonX,270,128,36,selected?white:edge);
+                fill(buttonX,270,128,36,selected?raised:panel);frame(buttonX,270,128,36,selected?red:edge);
                 const std::string_view label=choice==0?tr("NO"):tr("YES");
                 text(label,buttonX+(128-font.width(label,17))*.5f,280,17,white);
             }
@@ -1623,7 +1675,7 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
             draw("v3sK01course",14,width,height);
             if(carouselChoice()==modsTab){
                 menuRect(pixels,width,height,40,202,560,206,menuInk);
-                menuRect(pixels,width,height,40,202,560,3,menuAccent);
+                menuBorder(pixels,width,height,40,202,560,206,menuAccent);
                 menuFont.paint(pixels,width,height,"MOD TRACKS",62,227,28,menuWhite);
                 const auto count=std::to_string(installedModCourses.size())+" INSTALLED";
                 menuFont.paint(pixels,width,height,count,63,275,15,menuMuted);

@@ -37,6 +37,8 @@ public sealed class Idas3SceneGame : MonoBehaviour
     private Idas3GameOptions gameOptions;
     private Idas3PauseMenu pauseMenu;
     private Idas3ReplayLibrary replayLibrary;
+    private Idas3LiveAttract liveAttract;
+    internal void EndLiveAttract() => liveAttract?.Stop();
     private Idas3TimeAttackGhost timeAttackGhost;
     private Idas3ControlBindings controlBindings;
     private Idas3ControllerDevices controllerDevices = new Idas3ControllerDevices();
@@ -246,6 +248,8 @@ public sealed class Idas3SceneGame : MonoBehaviour
             multiplayerMenu.InputRouter = menuInput;
             multiplayerMenu.Initialize(multiplayer);
             if(!diagnosticMode){multiplayer.InitializeOnlinePresence();multiplayer.PublishActivity=!Application.isEditor;}
+            if (!diagnosticMode && !Application.isEditor)
+                liveAttract=new Idas3LiveAttract(this,assets,saves);
             gameOptions = new Idas3GameOptions();
             gameOptions.Changed += ApplyNativeOptions;
             gameOptions.Initialize(saves,japaneseDisc);
@@ -374,7 +378,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
             if(pauseMenu.Updates.WindowVisible&&multiplayer.IsRacing){
                 pauseMenu.Updates.ContinueToGame();pauseMenu.SetOpen(false);
             }
-            if(pauseMenu.Updates.WindowVisible)return;
+            if(pauseMenu.Updates.WindowVisible){EndLiveAttract();return;}
             gameOptions.Tick(Time.realtimeSinceStartupAsDouble);
             controllerDevices.Tick(Focused && !pauseMenu.IsOpen && !multiplayerMenu.IsOpen &&
                 !raceMusicMenu.IsOpen && !controlBindings.IsCapturing && !controlBindings.SuppressInput);
@@ -511,6 +515,18 @@ public sealed class Idas3SceneGame : MonoBehaviour
             // Diagnostic input replaces gameplay controls, never output sizing.
             frame.width = renderWidth; frame.height = renderHeight;
             if (diagnosticMode) DiagnosticSubmittedInput = frame;
+            if (liveAttract!=null) {
+                bool watch=AttractOptionsAllowed && Focused && !multiplayer.InLobby && !multiplayer.Busy &&
+                    !multiplayer.DisconnectedFinish && !bindingInputBlocked && !attractInputBlocked &&
+                    !controlBindings.StartHeld && !MenuNavigationHeld(frame) && !MusicControlsHeld(frame);
+                bool drive=gameOptions.Current.liveReplays && multiplayer.QuickMatchPending && multiplayer.IsQuickMatching && !multiplayer.HandshakeComplete &&
+                    !multiplayer.ChallengerPending && !OnlineRace && !pauseMenu.IsOpen && !multiplayerMenu.IsOpen &&
+                    (Status.flags&(1u|2u|32u|512u|1024u|4096u|16384u))==0 && Status.racePhase==2;
+                if (liveAttract.Tick(watch,drive)) {
+                    multiplayer.AfterFrame();
+                    return;
+                }
+            }
             double began = Time.realtimeSinceStartupAsDouble;
             if (Idas3PrecisePedals.Submit(ref frame,precisePedals,diagnosticMode,
                 ref precisePedalExportUnavailable,LegacyPedalStep,PrecisePedalStep) != 1)
@@ -1129,7 +1145,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
         float width = Mathf.Max(240, Mathf.Min(Screen.width - 32, 1100));
         float height = Mathf.Max(200, Mathf.Min(Screen.height - 32, 650));
         Rect panel = new Rect((Screen.width-width)*.5f, (Screen.height-height)*.5f, width, height);
-        GUI.Box(panel, GUIContent.none);
+        Idas3MenuTheme.Window(panel);
         var title = new GUIStyle(GUI.skin.label) { fontSize=24, wordWrap=true };
         var body = new GUIStyle(GUI.skin.label) { fontSize=16, wordWrap=true, alignment=TextAnchor.UpperLeft };
         GUILayout.BeginArea(new Rect(panel.x+20, panel.y+16, width-40, height-32));
@@ -1149,6 +1165,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
     {
         if (stopping) return;
         stopping = true;
+        liveAttract?.Dispose();liveAttract=null;
         replayLibrary?.CloseViewer();
         if(loadKeepAliveRegistered){Idas3Native.Idas3SceneSetLoadKeepAlive(null);loadKeepAliveRegistered=false;}
         if(timeAttackGhost!=null)timeAttackGhost.ShowGhost=false;

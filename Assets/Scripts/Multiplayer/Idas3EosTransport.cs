@@ -102,6 +102,12 @@ namespace Idas3.Multiplayer
         public string ActivityState { get; set; } = "online";
         public bool PublishActivity { get; set; }
         public Idas3OnlineActivity Activity => activity?.Snapshot ?? default;
+        internal Idas3EosActivity Presence => activity;
+        internal Idas3EosSanctions Access => sanctions;
+        // Battle traffic always owns the packet queue as soon as a peer arrives.
+        internal bool CanSpectate => !disposed && Available && PublishActivity && activity != null &&
+            route == null && members < 2 && !PrivateRoom && !peerAdmitted && !Idas3EosPlatform.IsStopping;
+        internal Action EndLive { get; set; }
         public string BuildCompatibility {
             get => build;
             set {
@@ -478,6 +484,7 @@ namespace Idas3.Multiplayer
                         }
                         ApplyLocalStatResets();
                         if (lobbyId == null) return;
+                        EndLive?.Invoke();
                         route = new Idas3EosP2P(this, peer, Clean(Get(details, NameKey, peer), "Driver"), lobbyId, CompatibilityHash, IsHost);
                         Stage("peer-connect");
                         busy = "Connecting to driver";
@@ -619,6 +626,7 @@ namespace Idas3.Multiplayer
         public void Dispose()
         {
             if (disposed) return;
+            EndLive?.Invoke();
             Leave(); disposed = true; Available = false; live.Remove(this);
             sanctions?.Dispose();
             activity?.Dispose();

@@ -143,6 +143,7 @@ public sealed class Idas3ReplayLibrary : MonoBehaviour
     {
         if(ViewerOpen)return;
         if(!host.CanViewReplay){menu.ReplayStatus="Leave matchmaking or the online room to watch a replay.";return;}
+        host.EndLiveAttract();
         try{
             Directory.CreateDirectory(Folder);
             viewer=Idas3ReplayViewer.OpenInGame(host,Folder,path);

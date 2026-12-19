@@ -216,7 +216,8 @@ public static class Idas3ControllerMenuChecks
             menu.Navigate(1);menu.Navigate(1);menu.NavigateHorizontal(1);expected.wheelFeedbackStrength=.36f;
             menu.Navigate(1);menu.Activate();expected.wheelFeedbackInvert=true;
             select(Idas3PauseMenu.Category.Online,2);menu.Activate();expected.discordPresence=!expected.discordPresence;
-            Check(menu.OptionRows==3,"Online options must end at Discord presence");
+            Check(menu.OptionRows==4,"Online options include live replays");
+            menu.Navigate(1);menu.Activate();expected.liveReplays=!expected.liveReplays;
             select(Idas3PauseMenu.Category.Hud,3);menu.Activate();expected.minimapDisplay=1;
             menu.Navigate(1);menu.NavigateHorizontal(1);expected.SetHudSizePercent(5,101);
             menu.Navigate(1);menu.NavigateHorizontal(1);expected.minimapZoom=1;

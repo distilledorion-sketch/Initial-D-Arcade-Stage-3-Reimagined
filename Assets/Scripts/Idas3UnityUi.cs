@@ -67,6 +67,37 @@ public sealed class Idas3UnityUi : MonoBehaviour
     internal int ConvertedUiVertices { get; private set; }
     internal int UiGeometryChunks { get; private set; }
     static int GeometryGroup(Draw d)=>(d.flags&8)!=0?16+(int)((d.flags>>8)&15):-1;
+    Vector2 nativeMeterOffset;
+    internal Vector2 DisplayedMeterOffset=>ArcadeMeterVisible?arcadeHud.DisplayedOffset:nativeMeterOffset;
+    Vector2 NativeMeterOffset(Frame frame,Idas3GameOptions.Values layout)
+    {
+        if(layout==null)return Vector2.zero;
+        var saved=layout.HudOffset(2);
+        if(saved==Vector2.zero)return saved;
+        // Native instruments consist of many separate draws. Measure the
+        // complete group before transforming it so the needle, face, digits
+        // and clip rectangles receive exactly the same translation.
+        float left=float.PositiveInfinity,top=float.PositiveInfinity;
+        float right=float.NegativeInfinity,bottom=float.NegativeInfinity;
+        for(int i=0;i<frame.drawCount;i++){
+            var d=draws[i];
+            if(GeometryGroup(d)!=18)continue;
+            if((ulong)d.first+d.count>frame.vertexCount)throw new InvalidOperationException("Invalid instrument vertex range");
+            for(int k=(int)d.first;k<d.first+d.count;++k){
+                float x=vertices[k].x,y=vertices[k].y;
+                if(x<left)left=x;if(x>right)right=x;
+                if(y<top)top=y;if(y>bottom)bottom=y;
+            }
+        }
+        if(right<=left||bottom<=top)return saved;
+        float scale=layout.HudGroupScale(2);
+        var pivot=HudPivot(2,frame.width,frame.height);
+        var anchor=new Rect(pivot.x+(left-pivot.x)*scale,pivot.y+(top-pivot.y)*scale,
+            (right-left)*scale,(bottom-top)*scale);
+        return Idas3ArcadeHud.FitMeterOffset(anchor,frame.width,frame.height,saved,false);
+    }
+    Vector2 DrawOffset(Idas3GameOptions.Values layout,int group)=>
+        group==2?nativeMeterOffset:layout?.HudOffset(group)??Vector2.zero;
     unsafe bool PrepareCachedUiGeometry(Frame frame,Idas3GameOptions.Values layout,bool reset)
     {
         ReusedUiVertices=ConvertedUiVertices=UiGeometryChunks=0;
@@ -92,7 +123,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
             bool hud=key>=16;int group=hud?key-16:0;
             float scale=hud?(layout?.HudGroupScale(group)??1f):1f;
             var pivot=hud?HudPivot(group,frame.width,frame.height):Vector2.zero;
-            var offset=hud?(layout?.HudOffset(group)??Vector2.zero):Vector2.zero;
+            var offset=hud?DrawOffset(layout,group):Vector2.zero;
             float x=pivot.x*(1-scale)+offset.x*frame.width,y=pivot.y*(1-scale)+offset.y*frame.height;
             UiChunk chunk=UiGeometryChunks<geometryChunks.Count?geometryChunks[UiGeometryChunks]:default;
             bool reuse=chunk.valid&&chunk.first==start&&chunk.count==count&&chunk.key==key&&
@@ -274,10 +305,10 @@ public sealed class Idas3UnityUi : MonoBehaviour
     static bool SameBatch(Draw a, Draw b) => a.first + a.count == b.first && a.texture == b.texture && a.tsp == b.tsp && a.pcw == b.pcw && a.flags == b.flags && a.opacity == b.opacity && a.clip == b.clip;
     static bool SameSubmission(Draw a, Draw b) => a.first == b.first && a.count == b.count && a.texture == b.texture &&
         a.tsp == b.tsp && a.pcw == b.pcw && a.flags == b.flags && a.opacity == b.opacity && a.clip.Equals(b.clip);
-    public void ApplyFrame()
+    public void ApplyFrame(bool liveOverlay=false)
     {
         if (source == null) return;
-        bool visible=sceneRenderer==null||sceneRenderer.ShowGameHud;
+        bool visible=liveOverlay||sceneRenderer==null||sceneRenderer.ShowGameHud;
         backgroundRequired=foregroundRequired=visible;
         backgroundCamera.enabled=foregroundCamera.enabled=visible;
         if(!visible)return;
@@ -297,6 +328,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
             for (int i = 0; i < capacity; ++i) sequentialIndices[i] = i;
         }
         var layout=HudOptionsOverride??(sceneRenderer?sceneRenderer.HudOptions:null);
+        nativeMeterOffset=NativeMeterOffset(frame,layout);
         bool cachedGeometry=!baselineSubmission&&!UiGeometryBaseline&&PrepareCachedUiGeometry(frame,layout,growMesh);
         if(!cachedGeometry){
             geometryChunks.Clear();ReusedUiVertices=UiGeometryChunks=0;ConvertedUiVertices=(int)frame.vertexCount;
@@ -315,7 +347,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
             int group=(int)((d.flags>>8)&15);
             float hudScale=layout?.HudGroupScale(group)??1f;
             var pivot=HudPivot(group,frame.width,frame.height);
-            var offset=layout?.HudOffset(group)??Vector2.zero;
+            var offset=DrawOffset(layout,group);
             float hudX=pivot.x*(1-hudScale)+offset.x*frame.width,hudY=pivot.y*(1-hudScale)+offset.y*frame.height;
             float minX=float.PositiveInfinity,minY=float.PositiveInfinity,maxX=float.NegativeInfinity,maxY=float.NegativeInfinity;
             for(int k=(int)d.first;k<d.first+d.count;++k){
@@ -490,7 +522,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
             var anchor=HudPivot(group,frame.width,frame.height);
             if(hud&&group<8)present[group]=true;
             for(int k=(int)d.first;k<d.first+d.count;++k){
-                var v=vertices[k];var offset=hud?sceneRenderer.HudOptions.HudOffset(group):Vector2.zero;var expected=new Vector3(anchor.x+(v.x-anchor.x)*scale+offset.x*frame.width,anchor.y+(v.y-anchor.y)*scale+offset.y*frame.height,0);
+                var v=vertices[k];var offset=hud?DrawOffset(sceneRenderer.HudOptions,group):Vector2.zero;var expected=new Vector3(anchor.x+(v.x-anchor.x)*scale+offset.x*frame.width,anchor.y+(v.y-anchor.y)*scale+offset.y*frame.height,0);
                 aligned&=(actual[k]-expected).sqrMagnitude<.001f;
             }
         }

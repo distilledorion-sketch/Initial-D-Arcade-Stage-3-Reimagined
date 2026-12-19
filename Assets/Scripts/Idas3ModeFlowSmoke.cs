@@ -1022,9 +1022,10 @@ public sealed partial class Idas3ModeFlowSmoke : MonoBehaviour {
         if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-online-hud-policy-check")>=0){
             yield return Frames(3);frozen=true;
             var menu=host.PauseMenu;menu.OpenAttractOptions();menu.SelectTab(5);menu.Navigate(1);Check(menu.DiagnosticSelection==2,"Controller reaches rankings");
-            menu.Navigate(1);Check(menu.DiagnosticSelection==3&&menu.OptionRows==3,"Discord presence is the final Online option");
-            menu.Navigate(1);Check(menu.DiagnosticSelection==4,"Controller reaches Reset after Online options");
-            menu.Navigate(1);menu.Navigate(1);Check(menu.DiagnosticSelection==6,"Controller reaches Back");
+            menu.Navigate(1);Check(menu.DiagnosticSelection==3,"Controller reaches Discord presence");
+            menu.Navigate(1);Check(menu.DiagnosticSelection==4&&menu.OptionRows==4,"Controller reaches Live Replays");
+            menu.Navigate(1);Check(menu.DiagnosticSelection==5,"Controller reaches Reset after Online options");
+            menu.Navigate(1);menu.Navigate(1);Check(menu.DiagnosticSelection==7,"Controller reaches Back");
             Idas3ControllerMenuChecks.CheckLegacyLightsOffOptions(Path.Combine(root,"legacy-online-options"));
             menu.SetOpen(false);
             Check(Idas3SceneModeFlowFixture(-17)==1,"Night battle headlight state and HUD follow both drivers");

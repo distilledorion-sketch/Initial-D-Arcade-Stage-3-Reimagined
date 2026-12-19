@@ -218,6 +218,8 @@ namespace Idas3.Multiplayer
         public string RoomCode => transport?.RoomCode ?? "";
         public string TransportName => transport?.Kind ?? "Online";
         public bool HasOnlinePlayerDetails => transport is Idas3EosTransport;
+        internal Idas3EosTransport OnlineTransport => transport as Idas3EosTransport;
+        internal uint LiveDriverLevel(int car) => records.Read(car).level;
         public string OnlineUsername => Idas3OnlineUsername.Saved;
         public bool RequiresOnlineUsername => (transport is Idas3EosTransport || transport == null && TransportIndex == 0) &&
             !Idas3EosOnlineConfig.DiagnosticRun && OnlineUsername.Length == 0;

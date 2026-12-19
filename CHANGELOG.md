@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.95-community-replays.70 - December 19, 2026
+
+- Live Replays now brings a randomly selected queued driver's run to the attract screen after the opening, rankings and card explanation. The view switches between course cameras and returns to the title between runs. When nobody is available, the regular demo plays.
+- Live Replays is on by default. When you are racing on a built-in course while waiting for an online challenger, other players can see your run, online name and battle level. To stop sharing, go to **Options → Online → Live Replays**, choose **Off** and apply.
+- Restored the engine rev when pressing Start during attract mode.
+- Updated custom menus with translucent black panels, background blur, red borders and white text. The update check now uses a black background.
+- Fixed the tachometer disappearing after changing meter layouts or camera views.
+- The first launch after updating reads the new camera and banner data from your local disc. Up-to-date installations keep their existing course, car and audio files.
+
 ## 0.3.95-community-replays.69 - December 4, 2026
 
 - A prepared Windows installation now starts the game directly. PowerShell and Python no longer run on every launch.

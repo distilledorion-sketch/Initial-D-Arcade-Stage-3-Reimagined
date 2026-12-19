@@ -635,7 +635,8 @@ int IDAS3_UNITY_CALL Idas3SceneInitialize(const char* assets,const char* saves,i
         auto app=std::make_unique<App>();app->root=assetPath;app->saveRoot=savePath;
         app->settings();app->originalCamera=OriginalChaseCamera::load(app->root);
         app->bumperCamera=OriginalChaseCamera::load(app->root,OriginalDrivingView::Bumper);
-        app->frontend.initialize(app->root,true);app->loadStartPresentation();app->hud.loadOriginal(app->root);
+        // The isolated viewer never navigates the garage or course menus.
+        app->frontend.initialize(app->root,!replaySessionActive);app->loadStartPresentation();app->hud.loadOriginal(app->root);
         app->frontend.course=app->courseIndex;app->frontend.reverse=app->reverse;app->frontend.wet=app->wet;
         app->frontend.night=app->night;app->frontend.automatic=app->automatic;
         {std::ifstream saved(app->userdataRoot()/"native_selection.txt");int make,car;
@@ -723,7 +724,7 @@ int IDAS3_UNITY_CALL Idas3SceneStartImportedCourseConditions(const char* root,in
         if(!a.render(0))throw std::runtime_error(a.renderer.error);publish(r,0);return 1;
     }catch(const std::exception& e){unityError(e.what());return 0;}
 }
-IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3ReplayStart(int condition,int weather,int night,int car,int manual){
+static int startReplay(int condition,int weather,int night,int car,int manual,const Idas3LiveRun* live){
     auto& r=unityRuntime();std::lock_guard lock(r.renderMutex);
     try{
         if(!r.app||!r.sceneMode||r.app->saveRoot.filename()!="replay-viewer-session")throw std::logic_error("Replay playback requires isolated viewer storage");
@@ -734,16 +735,118 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3ReplayStart(int condition,int weath
         const unsigned course=unsigned(condition)/2;
         if(course>=9&&course<supportedCourseCount&&a.importedRoot(course).empty())
             throw std::runtime_error(std::string("Install ")+importedCourseDefinitions[course-9].folder+" in Mods/Maps to play this replay");
-        a.replayPlaybackActive=true;a.validationMode=true;
+        a.replayPlaybackActive=true;a.liveAttractPlayback=live!=nullptr;a.validationMode=true;
         a.frontend.gameMode=original::OriginalGameMode::TimeAttack;
         a.frontend.course=condition/2;a.courseIndex=condition>=18?3:condition/2;
         a.reverse=a.frontend.reverse=(condition%2)!=0;a.wet=a.frontend.wet=weather!=0;a.night=a.frontend.night=night!=0;
         a.frontend.car=car;a.automatic=a.frontend.automatic=manual==0;
-        a.frontend.battleProfile=original::makeOriginalFreshBattleProfile();a.start();a.vsActive=false;a.loadingActive=false;a.preRaceDialogueActive=false;
+        a.frontend.battleProfile=original::makeOriginalFreshBattleProfile();
+        if(live){
+            a.liveCamera.load(a.root,unsigned(condition));
+            a.frontend.battleProfile.setu(16,unsigned(car));a.frontend.battleProfile.setu(64,live->paint);
+            a.frontend.driverProfileLoaded();a.loadedCar=-1;
+        }
+        a.start();a.vsActive=false;a.loadingActive=false;a.preRaceDialogueActive=false;
         a.replayLastTick=-1;a.replayInitialRemaining=a.race.remaining6000;a.replayDetailed=false;a.replayLights=night!=0;a.replayOpponent=false;a.rivalVisible=false;
+        if(live&&live->rival!=255){
+            a.loadRivalCar(live->rival,live->enemy);a.replayOpponent=true;a.rivalVisible=true;
+        }
         a.menu=false;a.paused=false;a.race.phase=RacePhase::Running;
         a.message.clear();return 1;
     }catch(const std::exception& e){unityError(e.what());return 0;}
+}
+int IDAS3_UNITY_CALL Idas3ReplayStart(int condition,int weather,int night,int car,int manual){
+    return startReplay(condition,weather,night,car,manual,nullptr);
+}
+static_assert(sizeof(Idas3LiveRun)==116);
+int IDAS3_UNITY_CALL Idas3LiveAttractPhase(){
+    auto& r=mainRuntime();std::lock_guard lock(r.renderMutex);
+    if(!r.sceneMode||!r.app||!r.app->menu)return 0;
+    return int(r.app->frontend.liveAttractPhase());
+}
+int IDAS3_UNITY_CALL Idas3LiveRead(Idas3LiveRun* out,int size){
+    auto& r=mainRuntime();std::lock_guard lock(r.renderMutex);
+    if(!out||size!=sizeof(*out)||!r.sceneMode||!r.app||replaySessionActive)return 0;
+    const auto& a=*r.app;
+    if(a.menu||a.loadingActive||a.vsActive||a.paused||a.multiplayer.active||a.replayPlaybackActive||
+       !a.originalHandling||a.importedCourse||a.race.phase!=RacePhase::Running||a.ornamentPresentationFlags()!=1||
+       unsigned(a.courseIndex)>=9||unsigned(a.frontend.car)>=35||a.race.ticks>=108000)return 0;
+    *out={};out->tick=uint32_t(a.race.ticks);out->condition=uint8_t(a.courseIndex*2+int(a.reverse));
+    out->flags=uint8_t(int(a.wet)+2*int(a.night)+4*int(!a.automatic));
+    out->car=uint8_t(a.frontend.car);out->paint=uint8_t(a.frontend.battleProfile.u(64)%original::carPaintCount);
+    auto read=[](const auto& v,float bodyY,float pitch,float roll,const auto& wheels,bool on){
+        // The original actor sometimes represents a small tilt just below 2pi.
+        // Canonicalize before validating and interpolating across the wrap.
+        return Idas3LiveCar{v.position.x,v.position.y,v.position.z,v.yaw,v.speed,v.rpm,bodyY,
+            std::remainder(pitch,2.f*pi),std::remainder(roll,2.f*pi),
+            std::remainder(wheels.steeringRadians,2.f*pi),wheels.rotationRadians[0],v.brake,
+            uint32_t(std::clamp(int(v.gear),0,6))+(on?8u:0u)};
+    };
+    out->driver=read(a.vehicle,a.playerBodyWorld.y,a.bodyPitch,a.bodyRoll,a.wheelPose,a.playerProjectedHeadlight.enabled());
+    out->rival=255;
+    if(a.rivalVisible&&unsigned(a.loadedRivalCar)<35&&unsigned(a.loadedRivalEnemy)<100){
+        out->rival=uint8_t(a.loadedRivalCar);out->enemy=uint8_t(a.loadedRivalEnemy);
+        out->opponent=read(a.rivalVehicle,a.rivalBodyWorld.y,a.rivalPitch,a.rivalRoll,a.rivalWheels,a.rivalProjectedHeadlight.enabled());
+    }
+    return 1;
+}
+static bool validLiveRun(const Idas3LiveRun* f,int size){
+    auto valid=[](const Idas3LiveCar& c){
+        return std::abs(c.x)<100000&&std::abs(c.y)<100000&&std::abs(c.z)<100000&&std::abs(c.bodyY-c.y)<10&&
+            std::abs(c.yaw)<10000&&std::abs(c.pitch)<4&&std::abs(c.roll)<4&&std::abs(c.speed)<200&&
+            std::abs(c.steering)<10&&std::abs(c.spin)<1000000&&std::abs(c.rpm)<30000&&std::abs(c.brake)<=2&&
+            c.gearLights<16&&(c.gearLights&7)<=6;
+    };
+    return f&&size==sizeof(*f)&&f->tick<108000&&f->condition<18&&f->flags<8&&f->car<35&&
+        f->paint<original::carPaintCount&&valid(f->driver)&&
+        (f->rival==255||(f->rival<35&&f->enemy<100&&valid(f->opponent)));
+}
+int IDAS3_UNITY_CALL Idas3LiveStart(const Idas3LiveRun* f,int size){
+    if(!replaySessionActive||!validLiveRun(f,size))return 0;
+    return startReplay(f->condition,f->flags&1,(f->flags>>1)&1,f->car,(f->flags>>2)&1,f);
+}
+int IDAS3_UNITY_CALL Idas3LiveOverlay(const char* name,int level,int announce){
+    if(!replaySessionActive||!name||!*name||level<1||level>99)return 0;
+    auto& r=replayRuntime();std::lock_guard lock(r.renderMutex);
+    try{
+        if(!r.app||!r.app->liveAttractPlayback)return 0;
+        auto& a=*r.app;
+        Idas3UiBeginFrame(a.renderer.width,a.renderer.height);
+        a.frontend.paintLiveAttract(name,level,announce);
+        return 1;
+    }catch(const std::exception& e){unityError(e.what());return 0;}
+}
+int IDAS3_UNITY_CALL Idas3LivePose(const Idas3LiveRun* f,int size,double tick,int width,int height,int* shot){
+    if(!shot||!replaySessionActive||!validLiveRun(f,size))return 0;
+    auto& r=replayRuntime();const auto& p=f->driver;
+    {
+        std::lock_guard lock(r.renderMutex);
+        if(!r.app||!r.app->liveAttractPlayback||r.app->replayOpponent!=(f->rival!=255))return 0;
+        auto& a=*r.app;auto& d=a.replayFrameData;
+        a.replayDetailed=true;d.rpm=p.rpm;d.bodyPosition={p.x,p.bodyY,p.z};d.pitch=p.pitch;d.roll=p.roll;
+        d.steering=p.steering;d.rotation.fill(p.spin);d.brake=p.brake;d.elapsed=f->tick*100;
+        auto lamps=a.carPresentation.headlightState();lamps.reset();lamps.advance((p.gearLights&8)!=0);
+        d.lightCounter=lamps.counter;d.lightMaximum=lamps.maximumPhase;d.lightPhase=lamps.phase;
+        d.lightVisible=lamps.visible;d.lightFraction=lamps.fraction;d.lights=(p.gearLights>>3)&1;
+        if(a.replayOpponent){
+            const auto& o=f->opponent;
+            a.rivalVehicle.position={o.x,o.y,o.z};a.rivalVehicle.yaw=o.yaw;a.rivalVehicle.speed=o.speed;
+            a.rivalVehicle.rpm=o.rpm;a.rivalVehicle.brake=o.brake;a.rivalBodyWorld={o.x,o.bodyY,o.z};
+            a.rivalPitch=o.pitch;a.rivalRoll=o.roll;a.rivalWheels.steeringRadians=o.steering;
+            a.rivalWheels.rotationRadians.fill(o.spin);a.previousRival=a.rivalVehicle;
+            a.previousRivalBodyWorld=a.rivalBodyWorld;a.previousRivalPitch=o.pitch;a.previousRivalRoll=o.roll;
+            a.previousRivalWheels=a.rivalWheels;a.replayRivalLights=(o.gearLights&8)!=0;
+            lamps=a.rivalPresentation.headlightState();lamps.reset();lamps.advance(a.replayRivalLights);
+            a.rivalPresentation.restoreHeadlightState(lamps);
+        }
+    }
+    // Use the external scene viewpoint for visibility and lighting. The
+    // viewer selects the camera from its own course data, never peer input.
+    if(!Idas3ReplayPose(tick,p.x,p.y,p.z,p.yaw,p.speed,int(p.gearLights&7),p.pitch,4,0,width,height))return 0;
+    std::lock_guard lock(r.renderMutex);
+    if(!r.app)return 0;
+    *shot=r.app->liveCamera.index();
+    return 1;
 }
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3ReplayAppearance(const uint32_t* values,int count){
     auto& r=unityRuntime();std::lock_guard lock(r.renderMutex);
@@ -1028,12 +1131,22 @@ int IDAS3_UNITY_CALL Idas3SceneReplaySession(int open){
     // Called on Unity's main thread after stopping the previous audio consumer.
     auto& game=mainRuntime();auto& viewer=replayRuntime();
     std::scoped_lock lock(game.renderMutex,viewer.renderMutex);
-    if(open){
-        if(replaySessionActive||!game.sceneMode||!game.app||game.app->multiplayer.active)return 0;
+    // Live attract renders into the isolated replay world, then parks it.
+    // All other calls (input, options, presence, saves) see the title world.
+    static bool parked=false;
+    if(open==2||open==3){
+        if(open==2?(!replaySessionActive||parked):(!parked||replaySessionActive))return 0;
+        idas3::switchReplayUiCapture();
+        parked=open==2;replaySessionActive=!parked;
+    }else if(open==1){
+        if(parked||replaySessionActive||!game.sceneMode||!game.app||game.app->multiplayer.active)return 0;
         idas3::resetUnityAudioOutput();
         idas3::switchReplayUiCapture();
         replaySessionActive=true;
-    }else if(replaySessionActive){
+    }else if(open==0&&(replaySessionActive||parked)){
+        if(parked){idas3::switchReplayUiCapture();replaySessionActive=true;parked=false;}
+        if(game.app&&viewer.app&&viewer.app->liveAttractPlayback)
+            game.app->frontend.finishLiveAttract();
         destroyApp(viewer,false);viewer.sceneMode=false;
         idas3::switchReplayUiCapture();
         replaySessionActive=false;

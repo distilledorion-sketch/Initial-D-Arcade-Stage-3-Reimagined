@@ -21,7 +21,16 @@ namespace Idas3.Multiplayer
         readonly string bucket;
         static Task retirement = Task.CompletedTask;
         TaskCompletionSource<bool> retired;
-        string presenceId, desiredState = "online";
+        string presenceId, desiredState = "online", liveTag = "";
+        const string LiveKey = "activity_live";
+        internal Dictionary<string,Entry> LivePeers { get; private set; } = new Dictionary<string,Entry>();
+        internal void AdvertiseLive(string tag)
+        {
+            if (disposed || liveTag == tag) return;
+            liveTag = tag;
+            nextWrite = Math.Min(nextWrite, Now + .5);
+            if (tag.Length != 0) nextQuery = Math.Min(nextQuery, Now + 3);
+        }
         bool disposed, publish, writing, querying, firstPublished;
         double nextWrite, nextQuery, observedAt;
         Idas3OnlineActivity snapshot;
@@ -84,13 +93,16 @@ namespace Idas3.Multiplayer
                 if (disposed || !publish) { await RemovePresence(); return; }
                 if (!Idas3EosTransport.TryPace("update", 2.1)) { nextWrite = Now + .25; return; }
                 if (!CanRequest || !publish) return;
-                string state = desiredState;
+                string state = desiredState, live = liveTag;
                 var editOptions = new UpdateLobbyModificationOptions { LobbyId = presenceId, LocalUserId = user };
                 Idas3EosPlatform.Check(lobby.UpdateLobbyModification(ref editOptions, out LobbyModification edit), "Preparing online activity");
                 Task pending = null;
                 try {
                     Add(edit, SchemaKey, new AttributeDataValue { AsInt64 = 1 });
                     Add(edit, StateKey, new AttributeDataValue { AsUtf8 = state });
+                    // A capability and short-lived socket name only. Never store motion or names here.
+                    if (live.Length > 0 || firstPublished && wroteLive)
+                        Add(edit, LiveKey, new AttributeDataValue { AsUtf8 = live.Length > 0 ? live : "-" });
                     Add(edit, TimeKey, new AttributeDataValue { AsInt64 = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
                     var done = new TaskCompletionSource<Result>();
                     var update = new UpdateLobbyOptions { LobbyModificationHandle = edit };
@@ -99,7 +111,8 @@ namespace Idas3.Multiplayer
                     });
                     pending = done.Task; await Finish(pending);
                     Idas3EosPlatform.Check(await done.Task, "Updating online activity");
-                    nextWrite = Now + (state == desiredState ? 30 : 5);
+                    wroteLive = live.Length > 0;
+                    nextWrite = Now + (live != liveTag ? 1 : state == desiredState ? 30 : 5);
                     if (!firstPublished) { firstPublished = true; nextQuery = Math.Min(nextQuery, Now + 4); }
                 } finally { ReleaseAfter(pending, edit.Release); }
                 if (disposed || !publish) await RemovePresence();
@@ -114,9 +127,10 @@ namespace Idas3.Multiplayer
             var options = new LobbyModificationAddAttributeOptions { Attribute = new AttributeData { Key = key, Value = value }, Visibility = LobbyAttributeVisibility.Public };
             Idas3EosPlatform.Check(edit.AddAttribute(ref options), "Preparing online activity attribute");
         }
+        bool wroteLive;
         async Task Query()
         {
-            nextQuery = Now + 30;
+            nextQuery = Now + (liveTag.Length == 0 ? 30 : 12);
             try {
                 // Join the normal search budget at most once per refresh, so a
                 // continuously active Quick Match cannot starve the census.
@@ -149,10 +163,13 @@ namespace Idas3.Multiplayer
                             var value = info.Value;
                             if (value.MaxMembers != 1 || value.AvailableSlots != 0 || value.PermissionLevel != LobbyPermissionLevel.Publicadvertised || value.BucketId?.ToString() != bucket || value.LobbyOwnerUserId == null || !value.LobbyOwnerUserId.IsValid()) continue;
                             if (LongAttribute(details, SchemaKey) != 1) continue;
-                            entries.Add(new Entry { Owner = value.LobbyOwnerUserId.ToString(), State = StringAttribute(details, StateKey), At = LongAttribute(details, TimeKey) });
+                            entries.Add(new Entry { Owner = value.LobbyOwnerUserId.ToString(), State = StringAttribute(details, StateKey),
+                                Live = StringAttribute(details, LiveKey), At = LongAttribute(details, TimeKey) });
                         } finally { details.Release(); }
                     }
-                    snapshot = Summarize(entries, raw, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), observedNow());
+                    var fresh = new Dictionary<string,Entry>(StringComparer.Ordinal);
+                    snapshot = Summarize(entries, raw, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), observedNow(), fresh);
+                    LivePeers = fresh;
                     observedAt = Now;
                 } finally { ReleaseAfter(pending, search.Release); }
             } catch (Exception) { nextQuery = Now + 30; }
@@ -170,9 +187,10 @@ namespace Idas3.Multiplayer
         }
         static long LongAttribute(LobbyDetails details, string key) { var value = Attribute(details, key); return value.HasValue ? value.Value.AsInt64 ?? 0 : 0; }
         static string StringAttribute(LobbyDetails details, string key) { var value = Attribute(details, key); return value.HasValue ? value.Value.AsUtf8?.ToString() ?? "" : ""; }
-        internal struct Entry { internal string Owner, State; internal long At; }
+        internal struct Entry { internal string Owner, State, Live; internal long At; }
         internal static bool ValidState(string value) => value == "online" || value == "queuing" || value == "racing";
-        internal static Idas3OnlineActivity Summarize(IEnumerable<Entry> entries, uint raw, long utcNow, double observedNow)
+        internal static Idas3OnlineActivity Summarize(IEnumerable<Entry> entries, uint raw, long utcNow, double observedNow,
+            Dictionary<string,Entry> fresh = null)
         {
             var owners = new Dictionary<string, Entry>(StringComparer.Ordinal);
             foreach (var item in entries) {
@@ -180,6 +198,9 @@ namespace Idas3.Multiplayer
                 if (!owners.TryGetValue(item.Owner, out Entry prior) || prior.At < item.At) owners[item.Owner] = item;
             }
             var result = new Idas3OnlineActivity { Available = true, Limited = raw >= ResultLimit, ObservedAt = observedNow };
+            if (fresh != null) foreach (var pair in owners)
+                if (pair.Value.At >= utcNow - SnapshotSeconds && !string.IsNullOrEmpty(pair.Value.Live) && pair.Value.Live != "-")
+                    fresh.Add(pair.Key, pair.Value);
             foreach (var entry in owners.Values) { if (result.Online == ResultLimit) { result.Limited = true; break; } ++result.Online; if (entry.State == "queuing") ++result.Queuing; else if (entry.State == "racing") ++result.Racing; }
             return result;
         }

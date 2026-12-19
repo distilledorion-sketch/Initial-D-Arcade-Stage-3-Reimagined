@@ -42,6 +42,11 @@ void EngineAudio::configure(const std::filesystem::path& root){
     });
     nativeOneShots=std::make_unique<OriginalOneShotPlayback>(root);
 }
+void EngineAudio::playAttractStart(){
+    // 02D7A0 calls 141F40(1,1) on credit exit. PACK20 persists across
+    // the transition into the card menu, even before PACK21 is loaded.
+    if(nativeOneShots)nativeOneShots->play(20,1);
+}
 void EngineAudio::playChallengerNotice(){
     if(nativeOneShots)nativeOneShots->play(20,3);
 }

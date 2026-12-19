@@ -420,11 +420,17 @@ class DiscUpdateTests(unittest.TestCase):
                 self.assertFalse(disc_setup.matches_conversion(receipt))
                 receipt["files"]["original_audio/score"] = "current"
                 self.assertFalse(disc_setup.matches_conversion(receipt))
+                self.assertFalse(disc_setup.matches_conversion(receipt, require_live=False))
                 for bank in ("v3sV00wait", "v3sV10boost", "v3sV10loadwait", "v3sS01card",
-                             "select01", "selvswait", "v3sV01challenge", "selreceive"):
+                             "select01", "selvswait", "v3sV01challenge", "selreceive", "adv_replay2"):
+                    if bank == "adv_replay2":
+                        self.assertTrue(disc_setup.matches_conversion(receipt, require_live=False))
+                        self.assertFalse(disc_setup.matches_conversion(receipt))
                     prefix = f"original_assets/menus/v3/{bank}/"
                     receipt["files"][prefix + bank + ".idasmesh"] = "mesh"
                     receipt["files"][prefix + "textures/textures.idastex"] = "textures"
+                self.assertFalse(disc_setup.matches_conversion(receipt))
+                receipt["files"]["original_assets/attract/live_cameras.bin"] = "live cameras"
                 self.assertTrue(disc_setup.matches_conversion(receipt))
                 receipt["source"] = next(iter(disc_setup.JAPANESE_CHDS))
                 self.assertFalse(disc_setup.matches_conversion(receipt))

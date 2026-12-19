@@ -104,6 +104,7 @@ public:
     // Preserve suspended clocks so a failed handshake can resume offline play.
     void beginChallenger();
     void playChallengerNotice();
+    void playAttractStart();
     void endChallenger();
     bool challengerActive()const{return challengerActive_;}
     void resetRaceEffects();

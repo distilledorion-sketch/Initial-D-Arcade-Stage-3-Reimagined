@@ -10,6 +10,20 @@ static class EosActivityDriver {
     static Idas3EosActivity Module(LobbyInterface lobby,Idas3EosTransport owner=null)=>new Idas3EosActivity(owner??new Idas3EosTransport(),lobby,new ProductUserId("local"),()=>12.5);
     static LobbyDetails Room(string owner,string state,long at){var room=new LobbyDetails{Info=new LobbyDetailsInfo{BucketId=Idas3EosActivity.Bucket,LobbyOwnerUserId=new ProductUserId(owner),MaxMembers=1,AvailableSlots=0,PermissionLevel=LobbyPermissionLevel.Publicadvertised}};room.Values[Idas3EosActivity.SchemaKey]=new AttributeDataValue{AsInt64=1};room.Values[Idas3EosActivity.StateKey]=new AttributeDataValue{AsUtf8=state};room.Values[Idas3EosActivity.TimeKey]=new AttributeDataValue{AsInt64=at};return room;}
     static void Summary(){
+        var fresh=new Dictionary<string,Idas3EosActivity.Entry>();
+        var live=Entry("driver","queuing",999);live.Live="D1";
+        var stale=Entry("old","queuing",950);stale.Live="D2";
+        var viewer=Entry("watcher","online",1000);viewer.Live="W1";
+        var ended=Entry("driver","online",1000);ended.Live="-";
+        Idas3EosActivity.Summarize(new[]{live,stale,viewer,ended},4,1000,0,fresh);
+        Check(fresh.Count==1&&fresh["watcher"].Live=="W1","Expired and withdrawn live offers are ignored");
+        var presence=new LobbyInterface();
+        var broadcaster=Module(presence);
+        broadcaster.AdvertiseLive("D1");broadcaster.Poll(true,false,"queuing");presence.CompleteCreate();
+        Check(presence.LastEdit.Values["activity_live"].AsUtf8=="D1","Live capability is published with queue state");
+        broadcaster.AdvertiseLive("");Idas3EosPlatform.Now+=1;broadcaster.Poll(true,false,"queuing");
+        Check(presence.LastEdit.Values["activity_live"].AsUtf8=="-","A queued driver can withdraw a live offer");
+        broadcaster.Dispose();presence.CompleteDestroy();
         var rows=new[]{Entry("a","online",1000),Entry("b","queuing",1000),Entry("c","racing",1000)};var result=Idas3EosActivity.Summarize(rows,3,1000,12.5);
         Check(result.Available&&result.Online==3&&result.Queuing==1&&result.Racing==1&&!result.Limited&&result.ObservedAt==12.5,"State counts and caller's monotonic clock");
         result=Idas3EosActivity.Summarize(new[]{Entry("a","racing",990),Entry("a","online",1000),Entry("a","queuing",980)},3,1000,0);Check(result.Online==1&&result.Queuing==0&&result.Racing==0,"Newest authenticated owner entry wins and duplicates cannot inflate count");

@@ -78,6 +78,43 @@ def records(name, root=BINARY):
         at += 4 + size
 
 
+def export_live_cameras(binary, target):
+    """Keep the disc's camera records and distance endpoints in source order."""
+    from extract_original_models import read_payload
+    tables = {}
+    offsets = []
+    cursor = 8 + 18 * 4
+    for name in FILES:
+        if name not in tables:
+            raw = read_payload(binary / (name + '.bin.nz'))
+            count = struct.unpack_from('<I', raw)[0]
+            if not 0 < count <= 256:
+                raise ValueError(f'{name}: bad shot count {count}')
+            at = 4
+            for i in range(count):
+                size = struct.unpack_from('<I', raw, at)[0]
+                if not 40 <= size <= 84 or size % 4 or at + 4 + size > len(raw):
+                    raise ValueError(f'{name}: bad camera record {i}')
+                at += 4 + size
+            # Live camera area nodes store (end, start) after the shots.
+            # Do not package unused data past the last area.
+            previous = 0.0
+            for i in range(count):
+                end, start = struct.unpack_from('<ff', raw, at)
+                if start != previous or not start < end <= 1:
+                    raise ValueError(f'{name}: invalid live camera area {i}')
+                previous = end
+                at += 8
+            if previous != 1:
+                raise ValueError(f'{name}: incomplete camera path')
+            tables[name] = (cursor, raw[:at])
+            cursor += at
+        offsets.append(tables[name][0])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(struct.pack('<8s18I', b'IDAS3LC1', *offsets) +
+                       b''.join(data for _, data in tables.values()))
+
+
 def shot(words):
     """Decode the common prefix. Fields past w7 are kind-specific."""
     f = [struct.unpack('<f', struct.pack('<I', w))[0] for w in words]

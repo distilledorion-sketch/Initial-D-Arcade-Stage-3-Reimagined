@@ -143,11 +143,14 @@ public sealed class Idas3HudEditor : MonoBehaviour
         // decoration cross an edge without pinning the actual dial in place;
         // keep at least three quarters reachable for dragging it back.
         bool importedMeter=group==2&&working.hudMeterStyle>0;
-        float marginX=importedMeter?bounds.width*.25f:0,marginY=importedMeter?bounds.height*.25f:0;
+        float margin=importedMeter?Idas3ArcadeHud.DecorationMargin:0;
+        float marginX=bounds.width*margin,marginY=bounds.height*margin;
         delta.x=Mathf.Clamp(delta.x,-marginX-bounds.xMin,Mathf.Max(-marginX-bounds.xMin,Screen.width+marginX-bounds.xMax));
         float minY=group==10?-bounds.height*(.25f/2.7f):-marginY;
         delta.y=Mathf.Clamp(delta.y,minY-bounds.yMin,Mathf.Max(minY-bounds.yMin,Screen.height+marginY-bounds.yMax));
-        var offset=working.HudOffset(group);
+        // A saved wide-meter offset may have needed correction for this dial.
+        // Drag from the visible position, so the first movement takes effect.
+        var offset=group==2?ui.DisplayedMeterOffset:working.HudOffset(group);
         if(group==10){
             // Start from the displayed position if resize or aspect changes
             // clamped the saved offset at an edge; dragging stays responsive.
@@ -212,7 +215,7 @@ public sealed class Idas3HudEditor : MonoBehaviour
         }
         if(e.type==EventType.MouseUp)dragging=false;
         if(badge)GUI.DrawTextureWithTexCoords(BadgeRect(),badge,new Rect(0,1,1,-1));
-        GUI.color=Color.white;Fill(toolbar,new Color32(16,18,23,255));GUI.Box(toolbar,"");
+        GUI.color=Color.white;Idas3MenuTheme.Glass(toolbar);
         var previousMatrix=GUI.matrix;GUI.matrix=Matrix4x4.TRS(new Vector3(toolbar.x,toolbar.y,0),Quaternion.identity,Vector3.one*toolbarScale);
         try{DrawToolbar();}finally{GUI.matrix=previousMatrix;}
     }
@@ -220,9 +223,9 @@ public sealed class Idas3HudEditor : MonoBehaviour
     {
         GUILayout.BeginArea(new Rect(12,7,906,150));
         GUILayout.BeginHorizontal();Idas3MenuGui.Label("HUD EDITOR",heading,GUILayout.Width(125));
-        if(Idas3MenuGui.Toggle(!thirdPerson,"Bumper",GUI.skin.button,GUILayout.Width(90)))SetThirdPerson(false);
-        if(Idas3MenuGui.Toggle(thirdPerson,"Third person",GUI.skin.button,GUILayout.Width(105)))SetThirdPerson(true);
-        GUILayout.FlexibleSpace();if(Idas3MenuGui.Button("Time Attack"))mode=0;if(Idas3MenuGui.Button("Legend"))mode=1;if(Idas3MenuGui.Button("Online"))mode=2;GUILayout.EndHorizontal();
+        if(Idas3MenuGui.SelectedButton(!thirdPerson,"Bumper",true,GUILayout.Width(90)))SetThirdPerson(false);
+        if(Idas3MenuGui.SelectedButton(thirdPerson,"Third person",true,GUILayout.Width(105)))SetThirdPerson(true);
+        GUILayout.FlexibleSpace();if(Idas3MenuGui.SelectedButton(mode==0,"Time Attack",true))mode=0;if(Idas3MenuGui.SelectedButton(mode==1,"Legend",true))mode=1;if(Idas3MenuGui.SelectedButton(mode==2,"Online",true))mode=2;GUILayout.EndHorizontal();
         GUILayout.BeginHorizontal();if(ToolButton("<",0,28)){control=0;SelectGroup((selected+Groups.Length-1)%Groups.Length);}
         Idas3MenuGui.Label(Names[selected],label,GUILayout.Width(180));if(ToolButton(">",0,28)){control=0;SelectGroup((selected+1)%Groups.Length);}
         if(ToolButton("Move X",1,90)){adjusting=control!=1||!adjusting;control=1;}
@@ -272,8 +275,12 @@ public sealed class Idas3HudEditor : MonoBehaviour
     }
     bool ToolButton(string text,int target,float width)
     {
-        var before=GUI.backgroundColor;if(control==target)GUI.backgroundColor=adjusting?new Color(.25f,.8f,1):new Color(.5f,.7f,1);
-        try{return Idas3MenuGui.Button(text,GUILayout.Width(width));}finally{GUI.backgroundColor=before;}
+        bool pressed=Idas3MenuGui.SelectedButton(control==target,text,true,GUILayout.Width(width));
+        if(control==target&&adjusting){
+            var rect=GUILayoutUtility.GetLastRect();
+            Idas3MenuTheme.Fill(new Rect(rect.x+2,rect.yMax-4,rect.width-4,2),Idas3MenuTheme.White);
+        }
+        return pressed;
     }
     internal IEnumerator Capture(string path)
     {

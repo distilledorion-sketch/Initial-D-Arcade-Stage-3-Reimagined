@@ -46,7 +46,34 @@ int main(int argc,char**argv){try{if(argc!=2)throw std::runtime_error("project r
     audio.scene(true,false,true);const auto paused=audio.attractStatistics().frame;silent(audio);
     if(audio.attractStatistics().frame!=paused)throw std::runtime_error("Paused attract advanced PCM");
     audio.scene(true,false,false);check(audio,opening,cursor,125,2048);
-    audio.attract(~0u,0);silent(audio); // Start accepted; enters selection.
+    audio.attract(~0u,0);silent(audio); // Stop attract music before credit exit.
+    {
+        // No output device. Compare the title rev to the original system
+        // bank even after the selection sound set replaces the title set.
+        EngineAudio start,baseline;
+        for(auto* a:{&start,&baseline}){
+            a->configure(root);a->scene(true,false,false);a->attract(8,0);a->attract(~0u,0);
+        }
+        start.playAttractStart();
+        OriginalOneShotPlayback reference(root,20);reference.play(20,1);
+        original::OriginalSelectionMusicState selection;
+        auto apply=[&](const auto& commands){
+            for(const auto& command:commands){start.selection(command);baseline.selection(command);}
+        };
+        unsigned audible=0,overlap=0;
+        for(unsigned i=0;i<44100;++i){
+            if(i==2048)apply(original::requestOriginalSelectionMusic(selection,original::OriginalSelectionMusicCue::Type));
+            if(i>=2048&&(i-2048)%735==0)apply(original::tickOriginalSelectionMusic(selection));
+            const auto pcm=reference.renderFrame();
+            const auto a=start.renderStereo(800,0,0,0,false),b=baseline.renderStereo(800,0,0,0,false);
+            for(int c=0;c<2;++c)if(i<2048&&a[c]!=short((pcm.dry[c]/32768.f)*.45f*.60f*32767))
+                throw std::runtime_error("Start rev did not use the persistent system cue");
+            if(a!=b)++audible;
+            if(a!=b&&b!=std::array<short,2>{})++overlap;
+        }
+        if(audible<1000||overlap<1000)throw std::runtime_error("Start rev inaudible over menu handoff");
+        std::cout<<"Start rev: "<<audible<<" audible stereo frames, "<<overlap<<" overlapping card menu music\n";
+    }
     audio.musicTrack=0;audio.scene(false,false,false);cursor=0;
     // Race normalization is separate from the unchanged attract source levels.
     check(audio,opening,cursor,127,4096,false);

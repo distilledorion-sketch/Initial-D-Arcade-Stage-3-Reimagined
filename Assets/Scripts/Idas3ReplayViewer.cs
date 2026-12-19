@@ -253,8 +253,11 @@ public sealed partial class Idas3ReplayViewer : MonoBehaviour
     }
     void LibraryView(float width,float height)
     {
-        GUI.enabled=picker==null;float w=Mathf.Min(900,width-24),h=Mathf.Min(560,height-24);
-        GUILayout.BeginArea(new Rect((width-w)/2,(height-h)/2,w,h),GUI.skin.box);
+        GUI.enabled=picker==null;
+        float w=Mathf.Min(900,width-24),h=Mathf.Min(560,Mathf.Min(height-24,200+44*Mathf.Min(8,libraryFiles.Length)));
+        var panel=new Rect((width-w)/2,(height-h)/2,w,h);
+        Idas3MenuTheme.Glass(panel);
+        Idas3MenuGui.BeginPanel(new Rect(panel.x+16,panel.y+12,w-32,h-24));
         GUILayout.BeginHorizontal();Idas3MenuGui.Label("REPLAYS — LOCAL LIBRARY");
         if(Idas3MenuGui.Button("Open file…",GUILayout.Width(110)))RequestFile();
         if(Idas3MenuGui.Button("Refresh",GUILayout.Width(90)))Browse();
@@ -264,10 +267,9 @@ public sealed partial class Idas3ReplayViewer : MonoBehaviour
         if(libraryFiles.Length==0)Idas3MenuGui.Label("No saved replays yet. Enable recording in Options > Replays, then finish a race.");
         int first=librarySelection/8*8;
         for(int i=first;i<Math.Min(first+8,libraryFiles.Length);i++){
-            GUI.color=i==librarySelection?Color.yellow:Color.white;
-            if(Idas3MenuGui.RawButton(Path.GetFileNameWithoutExtension(libraryFiles[i]),GUILayout.Height(40))){librarySelection=i;Open(libraryFiles[i]);}
+            if(Idas3MenuGui.SelectedButton(i==librarySelection,Path.GetFileNameWithoutExtension(libraryFiles[i]),false,GUILayout.Height(40))){librarySelection=i;Open(libraryFiles[i]);}
         }
-        GUI.color=Color.white;GUILayout.Space(10);GUILayout.BeginHorizontal();
+        GUILayout.Space(10);GUILayout.BeginHorizontal();
         if(Idas3MenuGui.Button("Previous",GUILayout.Width(100))&&first>0)librarySelection=Math.Max(0,first-8);
         Idas3MenuGui.Label(Idas3MenuLocalization.Format("{0} recordings · ↑ ↓ / D-pad to select · Enter / A to play · Esc / B to return",libraryFiles.Length));
         if(Idas3MenuGui.Button("Next",GUILayout.Width(100))&&first+8<libraryFiles.Length)librarySelection=first+8;
@@ -444,7 +446,11 @@ public sealed partial class Idas3ReplayViewer : MonoBehaviour
             telemetry.DrawPanel(new Rect(telemetryX,telemetryY,Idas3ReplayTelemetryView.PanelWidth,Idas3ReplayTelemetryView.PanelHeight),seconds);
         }
         if (replay != null && !controlsVisible) return;
-        GUILayout.BeginArea(new Rect(panelX, 12, panelWidth, replay == null ? 135 : 104), GUI.skin.box);
+        var top=new Rect(panelX,12,panelWidth,replay==null?135:104);
+        float panelHeight=cameraMode==4?270:186;
+        var bottom=new Rect(panelX,height-panelHeight-12,panelWidth,panelHeight);
+        Idas3MenuTheme.Glass(top,replay==null?(Rect?)null:bottom);
+        Idas3MenuGui.BeginPanel(top);
         GUILayout.BeginHorizontal(); Idas3MenuGui.Label("REPLAY VIEWER", GUILayout.Width(125));
         GUI.enabled = picker == null;
         if (Idas3MenuGui.Button("Open replay…", GUILayout.Width(145)))
@@ -459,8 +465,7 @@ public sealed partial class Idas3ReplayViewer : MonoBehaviour
         GUILayout.EndArea();
         if (replay == null) return;
         GUI.enabled = picker == null;
-        float panelHeight=cameraMode==4?270:186;
-        GUILayout.BeginArea(new Rect(panelX, height-panelHeight-12, panelWidth, panelHeight), GUI.skin.box);
+        Idas3MenuGui.BeginPanel(bottom);
         GUILayout.BeginHorizontal();
         if (Idas3MenuGui.Button(playing ? "Pause" : "Play", GUILayout.Width(75))) TogglePlay();
         if (Idas3MenuGui.Button("|<", GUILayout.Width(40))) Seek(0);
@@ -475,7 +480,8 @@ public sealed partial class Idas3ReplayViewer : MonoBehaviour
         if(slider!=(float)seconds)Seek(slider);
         telemetry.DrawMarkers(GUILayoutUtility.GetLastRect());
         GUILayout.BeginHorizontal();
-        foreach (float speed in new[] { .25f, .5f, 1f, 2f, 4f }) { GUI.color = rate == speed ? Color.yellow : Color.white; if (Idas3MenuGui.Button(speed + "×", GUILayout.Width(65))) rate = speed; } GUI.color = Color.white;
+        foreach (float speed in new[] { .25f, .5f, 1f, 2f, 4f })
+            if (Idas3MenuGui.SelectedButton(rate==speed,speed+"×",false,GUILayout.Width(65))) rate=speed;
         GUILayout.FlexibleSpace();
         if(CanSwitchPov&&Idas3MenuGui.Button(opponentPov?"POV: OPPONENT":"POV: YOU",GUILayout.Width(130)))SwitchPov();
         GUILayout.EndHorizontal();

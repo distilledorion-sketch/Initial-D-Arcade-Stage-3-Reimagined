@@ -19,7 +19,7 @@ VERTEX = struct.Struct('<5fII')
 UI_MAGIC = b'IDAS3U1\0'
 V3_BANKS = ['adv_newtitle', 'adv_title', 'v3sA00etc', 'v3sS04maker', 'v3sS05cars',
             'v3sS06mission', 'v3sS07tune', 'v3sS11mode', 'v3sT01course',
-            'v3sT02route', 'v3sT03weather', 'v3sT04time', 'adv2d',
+            'v3sT02route', 'v3sT03weather', 'v3sT04time', 'adv2d', 'adv_replay2',
             'v3sS00common', 'v3sS00emblem', 'v3sS00minicar', 'v3sT00common', 'v3sB01course',
             'v3sK00common', 'v3sK00rivalface', 'v3sK01course', 'v3sK02rival', 'v3sV00wait', 'v3sV10boost', 'v3sV10loadwait', 'v3sS01card', 'selvswait', 'select01', 'v3sV01challenge', 'selreceive']
 ORIGINAL_IMAGE_SHA256 = 'efda831f1212db54cc2e4ba53424fe390f91b2daabb07e93c1e389c3736d0335'
@@ -280,8 +280,11 @@ def export_model_menus(source: Path, output: Path, layout: str, banks: list[str]
             raise ValueError('Bank must be a plain folder name')
         # Rev C retains older revisions in the same folder.
         bank = 'adv2d_v3' if name == 'adv2d' else name
-        tables = (bank + '_pol.tbl', bank + '_tex.tbl') if (source / name / (bank + '_pol.tbl')).is_file() else (None, None)
-        result = export_model_menu(source / name, output / name, layout, *tables)
+        folder = source / ('adv_replay' if name == 'adv_replay2' else name)
+        tables = (bank + '_pol.tbl', bank + '_tex.tbl') if (folder / (bank + '_pol.tbl')).is_file() else (None, None)
+        if name == 'adv_replay2' and not all(tables):
+            raise FileNotFoundError('Missing original adv_replay2 model tables')
+        result = export_model_menu(folder, output / name, layout, *tables)
         summaries.append({'name': name, 'manifest': f'{name}/manifest.json',
                           'mesh_pack': f'{name}/{result["mesh_pack"]}',
                           'texture_pack': f'{name}/textures/textures.idastex',

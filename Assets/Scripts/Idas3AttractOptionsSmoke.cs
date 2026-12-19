@@ -733,7 +733,24 @@ public sealed class Idas3AttractOptionsSmoke : MonoBehaviour
         int savedStyle=options.Current.hudMeterStyle;
         menu.OpenHudEditor();yield return Frames(2);var editor=menu.HudEditor;
         Check(editor!=null&&editor.IsOpen,"HUD placement editor opened");
-        editor.Draft.hudMeterStyle=86;editor.SelectGroup(1);editor.ResetSelected();editor.Refresh();
+        // A legal wide-dial offset can push a right-anchored dial entirely
+        // outside an ultrawide viewport. Switching must preserve the stored
+        // offset while still allowing the next drag to start at the visible dial.
+        editor.SelectGroup(1);
+        foreach(int style in new[]{0,86}){
+            editor.Draft.hudMeterStyle=style;
+            var saved=new Vector2(.358f,.041f);
+            editor.Draft.SetHudSizePercent(2,120);editor.Draft.SetHudOffset(2,saved);
+            editor.Refresh();
+            Check(editor.Bounds(2,out var recovered)&&recovered.xMin>=0&&recovered.xMax<=Screen.width+.1f,
+                "Meter lost after switching from a wide style");
+            Check(editor.Draft.HudOffset(2)==saved&&editor.Draft.HudSizePercent(2)==120,
+                "Drawing a different style changed its saved layout");
+            editor.MoveSelected(new Vector2(-32,-32));editor.Refresh();
+            Check(editor.Bounds(2,out var moved)&&Mathf.Abs(moved.x-recovered.x+32)<.2f&&Mathf.Abs(moved.y-recovered.y+32)<.2f,
+                "First drag after recovering the meter did not track the pointer");
+        }
+        editor.Draft.hudMeterStyle=86;editor.ResetSelected();editor.Refresh();
         Check(editor.Bounds(2,out var initial),"Youmu has live editor bounds");
         foreach(float direction in new[]{1f,-1f}){
             editor.MoveSelected(Vector2.one*(direction*100000));editor.Refresh();
@@ -971,7 +988,13 @@ public sealed class Idas3AttractOptionsSmoke : MonoBehaviour
             menu.OpenAttractOptions();menu.SelectCategory(Idas3PauseMenu.Category.Online);
             menu.Navigate(1);menu.Navigate(1);
             Check(menu.DiagnosticSelection==3,"Discord toggle is controller accessible");menu.Activate();Check(!options.Draft.discordPresence,"Confirm toggles presence");
-            menu.Navigate(1);menu.Navigate(1);menu.Activate();Check(!options.Current.discordPresence,"Apply persists presence off");
+            menu.Navigate(1);Check(menu.DiagnosticSelection==4&&options.Draft.liveReplays,"Live broadcasts default on");
+            menu.Activate();Check(!options.Draft.liveReplays&&options.Current.liveReplays,"Disabling live replays remains a draft until Apply");
+            menu.Navigate(1);menu.Navigate(1);menu.Activate();Check(!options.Current.discordPresence&&!options.Current.liveReplays,"Apply persists independent online settings");
+            var savedLive=new Idas3GameOptions(new OptionsTestPlatform());savedLive.Initialize(Path.GetDirectoryName(options.FilePath));
+            Check(!savedLive.Current.liveReplays,"Explicit live replay opt-out survives reload");
+            var oldLive=new Idas3GameOptions.Values();JsonUtility.FromJsonOverwrite("{\"version\":1}",oldLive);
+            Check(oldLive.liveReplays,"Legacy settings without a live replay choice default on");
             menu.SelectCategory(Idas3PauseMenu.Category.Online);menu.Navigate(1);menu.Navigate(1);
             foreach(var size in new[]{new Vector2Int(640,480),new Vector2Int(1280,720)}){yield return Resize(size.x,size.y,false);yield return Capture("discord-online-"+size.x,size.x,size.y);}
             menu.Back();menu.Back();CheckTitle("Discord settings preserve original title");Finish(true,null);yield break;

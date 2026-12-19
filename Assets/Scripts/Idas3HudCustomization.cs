@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using Theme=Idas3MenuTheme;
 
 // Appearance has a private working copy. Previewing and cancelling never alter
 // the live race, the main settings draft, or the saved options file.
@@ -9,9 +10,8 @@ public sealed class Idas3HudCustomization : MonoBehaviour
     const int VisibleChoices=9,ChoiceRows=5,LayoutRow=8;
     static readonly int[] NavigationRows={0,1,2,3,4,5,LayoutRow,6,7};
     static readonly int[] ActionRows={5,LayoutRow,6,7};
-    static readonly Color Ink=new Color32(11,12,15,255),Panel=new Color32(22,24,29,255);
-    static readonly Color Raised=new Color32(34,36,42,255),Edge=new Color32(65,68,76,255);
-    static readonly Color Red=new Color32(222,35,49,255),Muted=new Color32(164,166,175,255);
+    static readonly Color Panel=Theme.Shade,Edge=Theme.Division;
+    static readonly Color Muted=Theme.Secondary;
     static readonly string[] Labels={"METER","SHIFT LIGHTS","PEDAL INPUTS","DRIVER PLATE","ORNAMENT"};
     static readonly string[] Help={
         "Choose a meter style.",
@@ -131,12 +131,11 @@ public sealed class Idas3HudCustomization : MonoBehaviour
     void Styles()
     {
         if(label!=null)return;
-        label=new GUIStyle(GUI.skin.label){fontSize=16,fontStyle=FontStyle.Bold,padding=new RectOffset(),clipping=TextClipping.Clip};
-        label.normal.textColor=Color.white;
-        title=new GUIStyle(label){fontSize=40,fontStyle=FontStyle.BoldAndItalic};
-        small=new GUIStyle(label){fontSize=13,fontStyle=FontStyle.Normal};
+        label=Theme.Type(16,FontStyle.Bold);
+        title=Theme.Type(26,FontStyle.Bold);
+        small=Theme.Type(13);
         wrapped=new GUIStyle(small){wordWrap=true};
-        button=new GUIStyle(label){alignment=TextAnchor.MiddleCenter};
+        button=Theme.Type(15,FontStyle.Bold,TextAnchor.MiddleCenter);
         pickerLabel=new GUIStyle(label){fontSize=14,alignment=TextAnchor.MiddleLeft};
     }
     // Called by the pause menu so it shares input ownership and capture output.
@@ -146,18 +145,17 @@ public sealed class Idas3HudCustomization : MonoBehaviour
         Styles();var previousMatrix=GUI.matrix;
         try{
             GUI.matrix=Matrix4x4.identity;
-            Fill(new Rect(0,0,Screen.width,Screen.height),new Color(0,0,0,.86f));
+            Fill(new Rect(0,0,Screen.width,Screen.height),Theme.Shade);
             float scale=Mathf.Min(1.5f,Mathf.Min(Screen.width/(Width+32),Screen.height/(Height+24)));
             GUI.matrix=Matrix4x4.TRS(new Vector3((Screen.width-Width*scale)*.5f,(Screen.height-Height*scale)*.5f,0),Quaternion.identity,new Vector3(scale,scale,1));
-            Fill(new Rect(0,0,Width,Height),Ink);Frame(new Rect(0,0,Width,Height),Edge);Fill(new Rect(0,0,Width,5),Red);
-            Text(new Rect(30,18,900,52),"CUSTOMIZE HUD",title);
-            Text(new Rect(33,77,900,23),"SETTINGS  /  HUD  /  CUSTOMIZE",small,Muted);
-            if(Button(new Rect(984,22,34,35),"×",false)){Close(false);return;}
-            Fill(new Rect(0,108,Width,1),Edge);
-            Fill(new Rect(30,139,334,370),Panel);
+            Theme.Glass(new Rect(0,0,Width,Height));
+            Text(new Rect(28,15,900,46),"CUSTOMIZE HUD",title);
+            if(Button(new Rect(986,21,34,34),"×",false)){Close(false);return;}
+            Fill(new Rect(26,74,Width-52,1),Theme.Rule);
+            Fill(new Rect(374,139,1,370),Edge);
             if(pickerOpen)ChoicePicker();else for(int row=0;row<ChoiceRows;++row)Choice(row);
             var previewPanel=new Rect(384,139,624,370);
-            Fill(previewPanel,Panel);Frame(previewPanel,Edge);
+            Fill(previewPanel,Panel);
             bool ornament=OrnamentSelected;
             bool activePreview=ornament?working.hudOrnamentId!=0:working.hudMeterStyle!=0;
             Text(new Rect(404,156,220,22),activePreview?"LIVE PREVIEW":"PREVIEW",label);
@@ -181,7 +179,7 @@ public sealed class Idas3HudCustomization : MonoBehaviour
     {
         float y=149+row*70;bool enabled=Available(row);
         var bounds=new Rect(42,y,310,66);
-        if(selection==row)Frame(bounds,Red);
+        Theme.Control(bounds,selection==row,enabled,plain:true);
         Text(new Rect(54,y+4,270,22),Labels[row],label,enabled?Color.white:Muted);
         string value=row==0?Idas3ArcadeMeterCatalog.Name(working.hudMeterStyle):
             row==4?Idas3OrnamentCatalog.Name(working.hudOrnamentId):!enabled?"ARCADE ONLY":row==1?(working.hudShiftLights?"ON":"OFF"):
@@ -206,8 +204,7 @@ public sealed class Idas3HudCustomization : MonoBehaviour
         for(int row=0;row<VisibleChoices&&first+row<count;++row){
             int index=first+row;bool selected=index==pickerIndex;
             var rect=new Rect(viewport.x,viewport.y+row*32,viewport.width,30);
-            bool hover=rect.Contains(e.mousePosition);
-            Fill(rect,selected||hover?Raised:Panel);if(selected){Frame(rect,Red);Fill(new Rect(rect.x,rect.y,4,rect.height),Red);}
+            Theme.Control(rect,selected,plain:true);
             FittedText(new Rect(rect.x+12,rect.y,rect.width-24,rect.height),PickerName(index),pickerLabel);
             if(GUI.Button(rect,GUIContent.none,GUIStyle.none)){SelectChoice(index);pickerOpen=false;}
         }
@@ -224,15 +221,13 @@ public sealed class Idas3HudCustomization : MonoBehaviour
             Text(rect,value,style,color);
         }finally{style.fontSize=size;style.wordWrap=wrap;}
     }
-    static void Fill(Rect rect,Color color){var before=GUI.color;GUI.color=color;GUI.DrawTexture(rect,Texture2D.whiteTexture);GUI.color=before;}
-    static void Frame(Rect rect,Color color){Fill(new Rect(rect.x,rect.y,rect.width,1),color);Fill(new Rect(rect.x,rect.yMax-1,rect.width,1),color);Fill(new Rect(rect.x,rect.y,1,rect.height),color);Fill(new Rect(rect.xMax-1,rect.y,1,rect.height),color);}
-    static void Text(Rect rect,string value,GUIStyle style,Color? color=null){var before=GUI.contentColor;GUI.contentColor=color??Color.white;Idas3MenuLocalization.Label(rect,value,style);GUI.contentColor=before;}
+    static void Fill(Rect rect,Color color)=>Theme.Fill(rect,color);
+    static void Text(Rect rect,string value,GUIStyle style,Color? color=null)=>Theme.Text(rect,value,style,color??Color.white);
     bool Button(Rect rect,string value,bool active,bool primary=false)
     {
-        bool hover=GUI.enabled&&rect.Contains(Event.current.mousePosition);
-        Fill(rect,primary?Red:hover||active?Raised:Panel);Frame(rect,active?Red:Edge);
-        if(active)Fill(new Rect(rect.x,rect.y,4,rect.height),Red);
-        FittedText(new Rect(rect.x+5,rect.y,rect.width-10,rect.height),value,button,GUI.enabled?Color.white:Muted);
+        bool plain=value=="‹"||value=="›"||value=="×";
+        Theme.Control(rect,active,GUI.enabled,primary,plain);
+        FittedText(new Rect(rect.x+5,rect.y,rect.width-10,rect.height),value,button,GUI.enabled?Color.white:Theme.Disabled);
         return GUI.Button(rect,GUIContent.none,GUIStyle.none);
     }
 }

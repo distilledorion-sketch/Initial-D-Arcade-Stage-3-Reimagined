@@ -178,6 +178,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneSaveMenuPointer(float x,float 
 // Exactly 35 values: 1..99 for a valid record, 0 when unavailable.
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneSetSaveCarRecords(const Idas3BattleRecord* records,int count);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneSetSaveCarLevels(const uint32_t* levels,int count);
+// 1 open, 0 close, 2 park a live view between draws, 3 resume for one draw.
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneReplaySession(int open);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneShutdown(void);
 // Register/clear on the Unity main thread. The callback must not call native
@@ -185,6 +186,22 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneShutdown(void);
 typedef void (IDAS3_UNITY_CALL *Idas3LoadKeepAliveCallback)(void);
 IDAS3_UNITY_EXPORT void IDAS3_UNITY_CALL Idas3SceneSetLoadKeepAlive(Idas3LoadKeepAliveCallback callback);
 // Read-only replay presentation. Start requires separate replay-viewer-session storage.
+// Fixed-width presentation snapshot. No inputs, profile data, paths or save access.
+typedef struct Idas3LiveCar {
+    float x,y,z,yaw,speed,rpm,bodyY,pitch,roll,steering,spin,brake;
+    uint32_t gearLights;
+} Idas3LiveCar;
+typedef struct Idas3LiveRun {
+    uint32_t tick;
+    uint8_t condition,flags,car,paint,rival,enemy,reserved0,reserved1;
+    Idas3LiveCar driver,opponent;
+} Idas3LiveRun;
+// 0 = regular presentation, 1 = discover a driver, 2 = completed fade.
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3LiveAttractPhase();
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3LiveRead(Idas3LiveRun* out,int size);
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3LiveStart(const Idas3LiveRun* frame,int size);
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3LiveOverlay(const char* name,int level,int announce);
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3LivePose(const Idas3LiveRun* frame,int size,double tick,int width,int height,int* shot);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3ReplayStart(int condition,int weather,int night,int car,int manual);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3ReplayHud(int elapsed6000,int finish6000,const int* splits,int count,const int* glyphs,int glyphCount);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3ReplayAppearance(const uint32_t* values,int count);

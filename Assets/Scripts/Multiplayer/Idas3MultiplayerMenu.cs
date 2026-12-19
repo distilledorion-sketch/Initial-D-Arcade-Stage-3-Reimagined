@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using Theme=Idas3MenuTheme;
 
 namespace Idas3.Multiplayer
 {
@@ -42,15 +43,9 @@ namespace Idas3.Multiplayer
             if(IsOpen&&session.IsQuickMatching)SetOpen(false);
         }
         private const float Width=900,Height=620,ChatHeight=168;
-        private static readonly Color Ink=new Color32(11,12,15,255);
-        private static readonly Color Panel=new Color32(22,24,29,255);
-        private static readonly Color Raised=new Color32(34,36,42,255);
-        private static readonly Color Edge=new Color32(65,68,76,255);
-        private static readonly Color Muted=new Color32(164,166,175,255);
-        private static readonly Color Yellow=new Color32(255,216,49,255);
-        private static readonly Color Cyan=new Color32(225,226,230,255);
-        private static readonly Color Green=new Color32(108,225,156,255);
-        private static readonly Color Red=new Color32(222,35,49,255);
+        private static readonly Color Ink=Theme.Black,Panel=Theme.Shade,Raised=Theme.Black;
+        private static readonly Color Edge=Theme.Division,Muted=Theme.Secondary;
+        private static readonly Color Red=Theme.Red;
         private static readonly string[] Courses=Array.ConvertAll(Idas3CourseCatalog.Names,name=>name.ToUpperInvariant());
         private Idas3MultiplayerSession session;
         private GUIStyle title,heading,label,small,button,field,number,wrapped,tightButton;
@@ -427,17 +422,19 @@ namespace Idas3.Multiplayer
         }
         private void Styles(){
             if(label!=null)return;
-            label=new GUIStyle(GUI.skin.label){fontSize=16,clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0)};label.normal.textColor=Color.white;
-            small=new GUIStyle(label){fontSize=12};heading=new GUIStyle(label){fontSize=20,fontStyle=FontStyle.Bold};
-            title=new GUIStyle(heading){fontSize=34,fontStyle=FontStyle.BoldAndItalic};number=new GUIStyle(title){fontSize=28};
-            button=new GUIStyle(label){fontSize=13,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter,wordWrap=false};
-            tightButton=new GUIStyle(button){fontSize=11};
+            label=Theme.Type(16);
+            small=Theme.Type(13);
+            heading=Theme.Type(18,FontStyle.Bold);
+            title=Theme.Type(26,FontStyle.Bold);
+            number=Theme.Type(24,FontStyle.Bold);
+            button=Theme.Type(14,FontStyle.Bold,TextAnchor.MiddleCenter);
+            tightButton=new GUIStyle(button){fontSize=12};
             field=new GUIStyle(GUI.skin.textField){fontSize=18,padding=new RectOffset(12,12,10,10),alignment=TextAnchor.MiddleLeft};
             field.normal.textColor=field.focused.textColor=Color.white;field.normal.background=field.focused.background=Texture2D.whiteTexture;
-            wrapped=new GUIStyle(small){wordWrap=true,clipping=TextClipping.Clip};
+            wrapped=new GUIStyle(small){wordWrap=true,alignment=TextAnchor.UpperLeft};
         }
-        private static void Fill(Rect r,Color c){var old=GUI.color;GUI.color=c;GUI.DrawTexture(r,Texture2D.whiteTexture);GUI.color=old;}
-        private static void Frame(Rect r,Color c){Fill(new Rect(r.x,r.y,r.width,1),c);Fill(new Rect(r.x,r.yMax-1,r.width,1),c);Fill(new Rect(r.x,r.y,1,r.height),c);Fill(new Rect(r.xMax-1,r.y,1,r.height),c);}
+        private static void Fill(Rect r,Color c)=>Theme.Fill(r,c);
+        private static void Frame(Rect r,Color c)=>Theme.Border(r,c);
         private static string Safe(string text,string fallback="")=>string.IsNullOrWhiteSpace(text)?fallback:text;
         private static string Track(int course)=>course>=0&&course<Courses.Length?Courses[course]:"SELECT COURSE";
         private static string Direction(int course,bool reverse)=>Idas3CourseCatalog.DirectionLabel(course,reverse);
@@ -452,13 +449,17 @@ namespace Idas3.Multiplayer
             string id=identity??r.x+":"+r.y+":"+text;
             if(enabled&&GUI.enabled&&Event.current.type==EventType.MouseDown&&r.Contains(Event.current.mousePosition))controllerFocus.Pointer(id);
             bool controllerClick=IsOpen&&controllerFocus.Control(id,r,enabled&&GUI.enabled,Event.current.type==EventType.Repaint);
-            bool hover=enabled&&r.Contains(Event.current.mousePosition);
-            Fill(r,enabled&&primary?Red:hover?Raised:Panel);Frame(r,enabled&&primary?Red:Edge);
-            Text(r,text,button.CalcSize(new GUIContent(translate?Idas3MenuLocalization.T(text):text)).x>r.width-6?tightButton:button,enabled?Color.white:Muted*.6f,translate);
-            if(IsOpen&&enabled&&controllerFocus.Focused(id))Frame(new Rect(r.x-2,r.y-2,r.width+4,r.height+4),Color.white);
+            bool focused=IsOpen&&enabled&&controllerFocus.Focused(id);
+            bool plain=text=="×"||text=="<"||text==">";
+            if(!IsOpen)Theme.Window(r);
+            else Theme.Control(r,focused,enabled,primary,plain);
+            Text(new Rect(r.x+3,r.y,r.width-6,r.height),text,r.height<=29?tightButton:button,enabled?Color.white:Theme.Disabled,translate);
             bool old=GUI.enabled;GUI.enabled=old&&enabled;bool click=GUI.Button(r,GUIContent.none,GUIStyle.none);GUI.enabled=old;return click||controllerClick;
         }
-        private void Section(Rect r,string text){Fill(r,Panel);Fill(new Rect(r.x,r.y,4,43),Red);Text(new Rect(r.x+18,r.y+12,r.width-36,28),text,heading);}
+        private void Section(Rect r,string text){
+            Fill(r,Panel);
+            Text(new Rect(r.x+18,r.y+11,r.width-36,28),text,heading);
+        }
         private void OnGUI(){
             if(session==null||BattleEntry.Active||session.ChallengerPending&&!IsOpen)return;
             SynchronizeRaceVisibility();Styles();GUI.depth=DisconnectedFinishVisible?-13000:-10000;
@@ -486,21 +487,24 @@ namespace Idas3.Multiplayer
                     GUI.matrix=Matrix4x4.TRS(new Vector3(Screen.width-278*scale,18*scale,0),Quaternion.identity,new Vector3(scale,scale,1));
                     string state=session.IsQuickMatching?" / "+Idas3MenuLocalization.T("SEARCHING"):session.InLobby?(session.PingMilliseconds>=0?" / "+session.PingMilliseconds+" ms":" / "+Idas3MenuLocalization.T("CONNECTED")):"";
                     if(ActionButton(new Rect(0,0,258,38),Idas3MenuLocalization.T("F1  ONLINE BATTLE")+state))SetOpen(true);
-                    if(session.HasCourseDraw){Fill(new Rect(0,38,258,29),Panel);Text(new Rect(10,43,238,22),Idas3MenuLocalization.Format("RACE COURSE / {0}",Track(session.Course)),small);}
+                    if(session.HasCourseDraw){Fill(new Rect(0,38,258,29),Ink);Text(new Rect(10,43,238,22),Idas3MenuLocalization.Format("RACE COURSE / {0}",Track(session.Course)),small);}
                     return;
                 }
-                Fill(new Rect(0,0,Screen.width,Screen.height),new Color(0,0,0,ShowLobbyChat?.30f:.82f));
+                Fill(new Rect(0,0,Screen.width,Screen.height),Theme.Shade);
                 float height=Height+ChatOffset;
                 float factor=Mathf.Min(1.5f,Mathf.Min(Screen.width/(Width+40),Screen.height/(height+32)));
                 GUI.matrix=Matrix4x4.TRS(new Vector3((Screen.width-Width*factor)*.5f,(Screen.height-height*factor)*.5f,0),Quaternion.identity,new Vector3(factor,factor,1));
-                Fill(new Rect(0,0,Width,height),Ink);Frame(new Rect(0,0,Width,height),Edge);Fill(new Rect(0,0,Width,4),Red);Fill(new Rect(0,98,Width,1),Edge);
+                Theme.Glass(new Rect(0,0,Width,height));Fill(new Rect(26,96,848,1),Theme.Rule);
                 if(chatEditing&&Event.current.type==EventType.MouseDown&&!new Rect(40,618,820,32).Contains(Event.current.mousePosition)){EndChatEditing();GUI.FocusControl(null);}
                 string screen=usernameOpen?"ONLINE USERNAME":playerDetails?"PLAYER DETAILS":codeEditing||joinEntry?"JOIN A BATTLE":session.StateName=="Returning"||ResultsVisible?"RACE RESULTS":session.IsRacing?"RACE MENU":session.IsQuickMatching?"QUICK MATCH":session.InLobby?session.LobbyName:"ONLINE BATTLE";
-                Text(new Rect(26,18,560,43),screen,title);Text(new Rect(28,69,560,20),"INITIAL D / ONLINE BATTLE",small);HeaderStatus();
-                if(!usernameOpen&&!playerDetails&&!codeEditing&&session.HasOnlinePlayerDetails&&ActionButton(new Rect(417,61,182,28),"PLAYER DETAILS")){
+                bool details=!usernameOpen&&!playerDetails&&!codeEditing&&session.HasOnlinePlayerDetails;
+                bool roomName=!usernameOpen&&!playerDetails&&!codeEditing&&!joinEntry&&!ResultsVisible&&session.StateName!="Returning"&&!session.IsRacing&&!session.IsQuickMatching&&session.InLobby;
+                Text(new Rect(26,24,details?380:560,48),screen,title,translate:!roomName);
+                HeaderStatus();
+                if(details&&ActionButton(new Rect(417,32,182,32),"PLAYER DETAILS")){
                     playerDetails=true;playerDetailsNotice="";EndChatEditing();controllerFocus.Reset();
                 }
-                if(!usernameOpen&&!codeEditing&&!ResultsVisible&&session.StateName!="Returning"&&ActionButton(new Rect(841,26,32,32),"×")){if(joinEntry){joinEntry=false;controllerFocus.Reset();}else SetOpen(false);}
+                if(!usernameOpen&&!codeEditing&&!ResultsVisible&&session.StateName!="Returning"&&ActionButton(new Rect(841,32,32,32),"×")){if(joinEntry){joinEntry=false;controllerFocus.Reset();}else SetOpen(false);}
                 if(usernameOpen){UsernameView();return;}
                 if(playerDetails){PlayerDetailsView();return;}
                 if(codeEditing)CodeEntryView();else{
@@ -514,8 +518,8 @@ namespace Idas3.Multiplayer
         }
         private void HeaderStatus(){
             string status=session.StateName=="Returning"?"RETURNING TO LOBBY":ResultsVisible?"RACE FINISHED":session.IsRacing?"LIVE RACE CONTINUES":session.IsQuickMatching?"FINDING A DRIVER":session.InLobby?"ROOM CONNECTED":session.Available?"LINK READY":"LINK OFFLINE";
-            Fill(new Rect(619,30,6,6),session.Available?Green:Muted);Text(new Rect(637,23,196,26),status,small);
-            Text(new Rect(619,65,214,24),session.TransportName.ToUpperInvariant()+(session.PrivateRoom?" / "+Idas3MenuLocalization.T("PRIVATE"):"")+(session.InLobby&&session.PingMilliseconds>=0?" / "+session.PingMilliseconds+" ms":""),small);
+            Text(new Rect(625,22,205,26),status,small,Color.white);
+            Text(new Rect(625,48,205,24),session.TransportName.ToUpperInvariant()+(session.PrivateRoom?" / "+Idas3MenuLocalization.T("PRIVATE"):"")+(session.InLobby&&session.PingMilliseconds>=0?" / "+session.PingMilliseconds+" ms":""),small);
         }
         private void PlayerDetailsView(){
             Section(new Rect(26,116,848,150),"YOUR ONLINE PLAYER ID");
@@ -526,7 +530,7 @@ namespace Idas3.Multiplayer
             Text(new Rect(48,332,790,28),string.IsNullOrEmpty(session.RecentOpponentPlayerId)?Idas3MenuLocalization.T("No online opponent yet."):session.RecentOpponentPlayerName,label,translate:false);
             PlayerIdRow(378,session.RecentOpponentPlayerId);
             Text(new Rect(48,463,790,54),string.IsNullOrEmpty(session.StatsResetNotice)?"Copy a Player ID when reporting a problem to the game moderators.":session.StatsResetNotice,wrapped);
-            if(playerDetailsNotice.Length!=0)Text(new Rect(48,521,790,26),playerDetailsNotice,small,Green);
+            if(playerDetailsNotice.Length!=0)Text(new Rect(48,521,790,26),playerDetailsNotice,small,Color.white);
             Fill(new Rect(26,553,848,1),Edge);
             if(ActionButton(new Rect(26,570,220,35),"BACK")){playerDetails=false;controllerFocus.Reset();}
         }
@@ -628,7 +632,7 @@ namespace Idas3.Multiplayer
                 if(ActionButton(new Rect(view.width-106,y+16,78,33),room.Members<2?"JOIN":"ROOM FULL",room.Members<2&&session.Available&&!session.Busy,false,"room:"+room.Code))session.JoinRoom(room.Code);
             }
             if(count==0){Text(new Rect(8,61,view.width-40,30),session.Busy?"SEARCHING…":"NO OPEN ROOMS",heading);}
-            GUI.EndGroup();Fill(track,Ink);Frame(track,Edge);thumb.y=track.y+(max>0?roomScroll.y/max*(track.height-thumbHeight):0);Fill(thumb,scrollDragging?Red:Muted);
+            GUI.EndGroup();if(max>0){Fill(track,Ink);thumb.y=track.y+roomScroll.y/max*(track.height-thumbHeight);Fill(thumb,scrollDragging?Red:Muted);}
         }
         private void JoinView(){
             Section(new Rect(26,126,848,350),session.TransportIndex==0?"ROOM CODE":"HOST ADDRESS");
@@ -673,7 +677,7 @@ namespace Idas3.Multiplayer
                 Text(new Rect(44,y+3,231,21),(p.IsLocal?"YOU":"OPPONENT")+(p.IsHost?" / HOST":""),small);
                 Text(new Rect(44,y+27,255,28),Safe(p.Name,Idas3MenuLocalization.T("DRIVER")),heading,translate:false);
                 string status=terminal?"FINISHED":session.IsRacing?"RACING":p.Ready?"READY":"NOT READY";
-                Text(new Rect(323,y+27,137,26),status,button,p.Ready?Green:Muted);
+                Text(new Rect(323,y+27,137,26),status,button,p.Ready?Color.white:Muted);
                 var carRect=new Rect(78,y+68,252,26);
                 if(p.IsLocal){bool edit=!session.IsRacing&&!session.Busy&&!session.HasCourseDraw;
                     if(ActionButton(new Rect(44,y+65,26,29),"<",edit))session.CycleCar(-1);
@@ -705,7 +709,7 @@ namespace Idas3.Multiplayer
             Text(new Rect(517,398,337,41),Idas3MenuLocalization.Format("BOOST {0} / CAR COLLISIONS {1}",Idas3MenuLocalization.T(session.BoostEnabled?"ON":"OFF"),Idas3MenuLocalization.T(session.CollisionsEnabled?"ON":"OFF")),wrapped);
             Text(new Rect(517,451,337,28),session.CountdownText,small);
         }
-        private void OptionRow(float y,string name,string value,bool enabled,Action action){Fill(new Rect(516,y-3,338,1),Edge);Text(new Rect(516,y+8,155,25),name,small);if(ActionButton(new Rect(679,y,175,35),value,enabled,false,"course-option:"+name))action();}
+        private void OptionRow(float y,string name,string value,bool enabled,Action action){Text(new Rect(516,y,155,35),name,small);if(ActionButton(new Rect(679,y,175,35),value,enabled,false,"course-option:"+name))action();}
         private void ChangeOptions(int course,bool reverse,bool wet,bool night){if(Idas3CourseCatalog.RequiresNight(course))night=true;if(course==8){wet=true;night=true;}session.SetRaceOptions(course,reverse,wet,night);}
         private void LobbyChatView(){
             if(chatRoom!=session.RoomCode){chatRoom=session.RoomCode;chatDraft=chatNotice="";chatScroll=Vector2.zero;lastChatMessage=null;EndChatEditing();}
@@ -713,7 +717,7 @@ namespace Idas3.Multiplayer
                 chatText=new GUIStyle(label){fontSize=16,richText=false,wordWrap=true,alignment=TextAnchor.UpperLeft};
                 chatField=new GUIStyle(field){fontSize=16,richText=false,padding=new RectOffset(10,10,4,4)};
             }
-            Fill(new Rect(26,502,848,158),Panel);Fill(new Rect(26,502,4,30),Red);
+            Fill(new Rect(26,502,848,158),Panel);Fill(new Rect(26,502,848,1),Edge);
             Text(new Rect(40,509,230,23),"LOBBY CHAT",small,Color.white);
             string hint=chatNotice.Length>0?chatNotice:!session.CanChat?"Chat is available when both drivers are in the lobby.":chatEditing?"ENTER TO SEND / ESC TO STOP TYPING":"Pre-race messages / visible to both drivers";
             Text(new Rect(277,509,582,23),hint,small);
@@ -730,7 +734,7 @@ namespace Idas3.Multiplayer
             float y=0;
             foreach(var message in messages){
                 string line=message.Name+": "+message.Text;float h=style.CalcHeight(new GUIContent(line),view.width-24);
-                Text(new Rect(0,y,view.width-24,h),line,chatText,message.IsLocal?Green:Color.white,false);y+=h+6;
+                Text(new Rect(0,y,view.width-24,h),line,chatText,message.IsLocal?Color.white:Muted,false);y+=h+6;
             }
             GUI.EndScrollView();
             var input=new Rect(40,618,696,32);
@@ -757,14 +761,14 @@ namespace Idas3.Multiplayer
             if(string.IsNullOrEmpty(text)&&session.ExperimentalAuthority&&session.HandshakeComplete&&!session.IsRacing)text=session.ConnectionQuality;
             if(string.IsNullOrEmpty(text))return;
             float offset=ChatOffset;
-            Fill(new Rect(26,502+offset,848,44),Panel);Fill(new Rect(26,502+offset,3,44),error?Red:Edge);
-            Text(new Rect(40,511+offset,error?774:813,34),text,wrapped,error?new Color32(255,128,124,255):Muted);
+            if(error)Frame(new Rect(26,502+offset,848,44),Red);
+            Text(new Rect(40,511+offset,error?774:813,34),text,wrapped,error?Color.white:Muted);
             if(error&&ActionButton(new Rect(831,509+offset,29,29),"X"))session.ClearError();
         }
         private void ResultRecoveryView(){
             float scale=Mathf.Min(Screen.width/900f,Screen.height/640f);
             GUI.matrix=Matrix4x4.TRS(new Vector3((Screen.width-760*scale)/2,(Screen.height-220*scale)/2,0),Quaternion.identity,new Vector3(scale,scale,1));
-            Fill(new Rect(0,0,760,220),Panel);Fill(new Rect(0,0,5,220),Red);
+            Theme.Glass(new Rect(0,0,760,220));
             Text(new Rect(24,20,712,35),session.ErrorText,heading);
             Text(new Rect(24,65,712,88),session.ResultRecoveryMessage,wrapped);
             if(ActionButton(new Rect(24,163,340,38),"RETRY RESULT",true,true)){++DiagnosticResultRetryClicks;session.RetryResultSave();}
@@ -795,7 +799,7 @@ namespace Idas3.Multiplayer
             var safe=Screen.safeArea;if(safe.width<=0||safe.height<=0)safe=new Rect(0,0,Screen.width,Screen.height);
             const float width=700,height=146;float factor=Mathf.Min(1.5f,Mathf.Min(safe.width/(width+40),safe.height/720f));
             GUI.matrix=Matrix4x4.TRS(new Vector3(safe.x+(safe.width-width*factor)*.5f,Screen.height-safe.y-(height+22)*factor,0),Quaternion.identity,new Vector3(factor,factor,1));
-            Fill(new Rect(0,0,width,height),Ink);Frame(new Rect(0,0,width,height),Edge);Fill(new Rect(0,0,width,4),Red);
+            Theme.Glass(new Rect(0,0,width,height));
             Text(new Rect(20,14,658,42),session.InterruptedRaceTitle,title);Text(new Rect(23,60,653,26),"Race ended. No result recorded.",label);
             Text(new Rect(23,104,345,25),"0 POINTS AWARDED",heading);
             if(ActionButton(new Rect(423,93,253,37),"RETURN TO MENU",CanAcknowledgeDisconnectedFinish,true))AcknowledgeDisconnectedFinish();

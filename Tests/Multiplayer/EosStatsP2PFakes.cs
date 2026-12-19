@@ -11,6 +11,8 @@ namespace Epic.OnlineServices {
     public sealed class ProductUserId {
         readonly string value;
         public ProductUserId(string value) { this.value = value; }
+        public static ProductUserId FromString(string value) => new ProductUserId(value);
+        public bool IsValid() => !string.IsNullOrEmpty(value);
         public override string ToString() => value;
     }
 }
@@ -69,10 +71,15 @@ namespace Epic.OnlineServices.P2P {
         }
         public Result SetRelayControl(ref SetRelayControlOptions options) => Result.Success;
         public Result SetPacketQueueSize(ref SetPacketQueueSizeOptions options) => Result.Success;
-        public ulong AddNotifyPeerConnectionRequest(ref AddNotifyPeerConnectionRequestOptions options, object ignored, RequestCallback callback) => 1;
+        RequestCallback requested;
+        public ulong AddNotifyPeerConnectionRequest(ref AddNotifyPeerConnectionRequestOptions options, object ignored, RequestCallback callback) { requested=callback; return 1; }
+        internal void Request(string user,string socket) {
+            var info=new OnIncomingConnectionRequestInfo {RemoteUserId=new ProductUserId(user),SocketId=new SocketId{SocketName=socket}};
+            requested?.Invoke(ref info);
+        }
         public ulong AddNotifyPeerConnectionClosed(ref AddNotifyPeerConnectionClosedOptions options, object ignored, ClosedCallback callback) { closedCallback=callback; return 2; }
         public ulong AddNotifyPeerConnectionEstablished(ref AddNotifyPeerConnectionEstablishedOptions options, object ignored, EstablishedCallback callback) { establishedCallback=callback; return 3; }
-        public void RemoveNotifyPeerConnectionRequest(ulong id) { ++Removed; }
+        public void RemoveNotifyPeerConnectionRequest(ulong id) { ++Removed; requested=null; }
         public void RemoveNotifyPeerConnectionClosed(ulong id) { ++Removed; }
         public void RemoveNotifyPeerConnectionEstablished(ulong id) { ++Removed; }
         public Result AcceptConnection(ref AcceptConnectionOptions options) { ++Accepted; Socket = options.SocketId.SocketName; return AcceptResult; }
@@ -96,7 +103,7 @@ namespace Epic.OnlineServices.P2P {
     }
 }
 namespace Idas3.Multiplayer {
-    internal sealed class Idas3EosTransport {
+    internal sealed partial class Idas3EosTransport {
         internal readonly Dictionary<string, string> Stamps = new Dictionary<string, string> { { "local", "local-reset-1" }, { "peer", "peer-reset-1" } };
         internal readonly List<byte[]> Received = new List<byte[]>();
         internal int Admissions;
@@ -116,7 +123,7 @@ namespace Idas3.Multiplayer {
         internal readonly Epic.OnlineServices.P2P.P2PInterface P2P = new Epic.OnlineServices.P2P.P2PInterface();
         internal Epic.OnlineServices.P2P.P2PInterface GetP2PInterface() => P2P;
     }
-    internal static class Idas3EosPlatform {
+    internal static partial class Idas3EosPlatform {
         internal static readonly Epic.OnlineServices.ProductUserId User = new Epic.OnlineServices.ProductUserId("local");
         internal static P2PTestPlatform Handle;
         internal static double Now;

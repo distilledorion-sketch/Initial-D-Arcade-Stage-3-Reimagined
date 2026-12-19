@@ -474,17 +474,22 @@ public sealed class Idas3Updates : MonoBehaviour
         if(windowTitle==null){
             windowTitle=new GUIStyle(GUI.skin.label){fontSize=27,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter};
             windowText=new GUIStyle(GUI.skin.label){fontSize=17,wordWrap=true,alignment=TextAnchor.MiddleCenter};
-            windowButton=new GUIStyle(GUI.skin.button){fontSize=20,fontStyle=FontStyle.Bold};
+            windowButton=Idas3MenuTheme.Type(18,FontStyle.Bold,TextAnchor.MiddleCenter);
             failureText=new GUIStyle(windowText){fontSize=15,alignment=TextAnchor.UpperLeft,richText=false};
             failureButton=new GUIStyle(windowButton){fontSize=17,wordWrap=true};
         }
         GUI.depth=-32000;var matrix=GUI.matrix;var color=GUI.color;
-        GUI.color=new Color(0,0,0,.96f);GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);GUI.color=Color.white;
+        // Never show the loading scene or a frozen title frame behind an update check.
+        bool opaque=startupWindow||State==CheckState.Checking;
+        GUI.matrix=Matrix4x4.identity;GUI.color=Color.white;
+        Idas3MenuTheme.Fill(new Rect(0,0,Screen.width,Screen.height),opaque?Color.black:Idas3MenuTheme.Shade);
         bool blockedInstall=!CanInstall&&(State==CheckState.Available||State==CheckState.Current);
         float height=HasFailureDetails?460:blockedInstall?390:330;
         float scale=Mathf.Min(1.5f,Mathf.Min(Screen.width/680f,Screen.height/(height+60)));
         GUI.matrix=Matrix4x4.TRS(new Vector3((Screen.width-640*scale)/2,(Screen.height-height*scale)/2,0),Quaternion.identity,new Vector3(scale,scale,1));
-        GUI.Box(new Rect(0,0,640,height),GUIContent.none);
+        var panel=new Rect(0,0,640,height);
+        if(opaque)Idas3MenuTheme.Border(panel,Idas3MenuTheme.Red,1.5f);
+        else Idas3MenuTheme.Glass(panel);
         Idas3MenuLocalization.Label(new Rect(20,18,600,50),HasFailureDetails?"UPDATE FAILED":State==CheckState.Checking?"CHECKING FOR UPDATES":State==CheckState.Available?"UPDATE AVAILABLE":State==CheckState.Downloading?"DOWNLOADING UPDATE":State==CheckState.Preparing?"INSTALLING UPDATE":"UPDATE CHECK",windowTitle);
         if(HasFailureDetails){
             Idas3MenuLocalization.Label(new Rect(30,76,580,88),Message,failureText);
@@ -495,8 +500,7 @@ public sealed class Idas3Updates : MonoBehaviour
             GUI.Label(new Rect(0,0,550,textHeight),FailureDetails,style);GUI.EndScrollView();
             Idas3MenuLocalization.Label(new Rect(30,354,580,36),errorCopied?"Update error details copied.":"Copy the error details for troubleshooting, or download the update manually.",failureText);
             for(int i=0;i<3;i++){
-                GUI.color=actionSelected==i?new Color(1,.85f,.3f):Color.white;
-                if(GUI.Button(new Rect(25+i*200,395,190,48),Idas3MenuLocalization.T(i==0?"COPY DETAILS":i==1?"MANUAL DOWNLOAD":"CONTINUE TO GAME"),Idas3MenuLocalization.Style(failureButton)))FailureAction(i);
+                if(Idas3MenuTheme.Button(new Rect(25+i*200,395,190,48),i==0?"COPY DETAILS":i==1?"MANUAL DOWNLOAD":"CONTINUE TO GAME",failureButton,actionSelected==i))FailureAction(i);
             }
             GUI.color=Color.white;
         }else Idas3MenuLocalization.Label(new Rect(30,76,580,80),Message,windowText);
@@ -506,8 +510,8 @@ public sealed class Idas3Updates : MonoBehaviour
                 "Full Repair: "+((fullBytes+contentBytes)/1048576d).ToString("0")+" MB",windowText);
             for(int i=0;i<3;i++){
                 bool enabled=i==2||CanInstall&&fullUrl!=null&&TryCompareVersions(AvailableVersion,InstalledVersion,out int order)&&order>=0&&(i!=0||State==CheckState.Available);
-                GUI.enabled=enabled;GUI.color=actionSelected==i?new Color(1,.85f,.3f):Color.white;
-                if(GUI.Button(new Rect(25+i*200,240,190,52),Idas3MenuLocalization.T(i==0?"UPDATE":i==1?"FULL REPAIR":"LATER"),Idas3MenuLocalization.Style(windowButton))){
+                GUI.enabled=enabled;
+                if(Idas3MenuTheme.Button(new Rect(25+i*200,240,190,52),i==0?"UPDATE":i==1?"FULL REPAIR":"LATER",windowButton,actionSelected==i)){
                     if(i==0)AcceptUpdate();else if(i==1)AcceptRepair();else ContinueToGame();
                 }
             }
@@ -516,10 +520,11 @@ public sealed class Idas3Updates : MonoBehaviour
         }else if(State==CheckState.Downloading){
             long activeBytes=downloadingContent?contentBytes:downloadBytes;
             float progress=activeRequest==null?0:Mathf.Clamp01((float)(activeRequest.downloadedBytes/(double)activeBytes));
-            GUI.Box(new Rect(60,171,520,25),GUIContent.none);GUI.DrawTexture(new Rect(64,175,512*progress,17),Texture2D.whiteTexture);
+            Idas3MenuTheme.Fill(new Rect(60,180,520,6),Idas3MenuTheme.Division);
+            Idas3MenuTheme.Fill(new Rect(60,180,520*progress,6),Idas3MenuTheme.Red);
             Idas3MenuLocalization.Label(new Rect(60,204,520,30),(progress*100).ToString("0")+"%  /  "+(activeBytes/1048576d).ToString("0")+" MB",windowText);
-            if(GUI.Button(new Rect(220,256,200,45),Idas3MenuLocalization.T("CANCEL"),Idas3MenuLocalization.Style(windowButton)))cancelled=true;
-        }else if(State==CheckState.Unavailable&&!HasFailureDetails){if(GUI.Button(new Rect(200,245,240,48),Idas3MenuLocalization.T("CONTINUE TO GAME"),Idas3MenuLocalization.Style(windowButton)))ContinueToGame();}
+            if(Idas3MenuTheme.Button(new Rect(220,256,200,45),"CANCEL",windowButton,true))cancelled=true;
+        }else if(State==CheckState.Unavailable&&!HasFailureDetails){if(Idas3MenuTheme.Button(new Rect(200,245,240,48),"CONTINUE TO GAME",windowButton,true))ContinueToGame();}
         GUI.matrix=matrix;GUI.color=color;
     }
 

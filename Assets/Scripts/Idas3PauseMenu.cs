@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using Theme=Idas3MenuTheme;
 
 // The host owns pause/input/network behavior. This view emits explicit commands
 // and remains usable while an online race continues at its normal source rate.
@@ -7,10 +8,8 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
 {
     public enum Command {None,Resume,Restart,ReturnToCourse,LeaveOnline,Quit,Retire,FullTune,Replays}
     private const float Width=1040,Height=680;
-    private static readonly Color Ink=new Color32(11,12,15,255),Panel=new Color32(22,24,29,255);
-    private static readonly Color Raised=new Color32(34,36,42,255),Edge=new Color32(65,68,76,255);
-    private static readonly Color Red=new Color32(222,35,49,255),Muted=new Color32(164,166,175,255);
-    private static readonly Color PromptYellow=new Color32(255,221,44,255);
+    private static readonly Color Edge=Theme.Division,Red=Theme.Red,Muted=Theme.Secondary;
+    private GUIStyle leftAction,courseLabel;
     public enum Category {Audio,Graphics,Gameplay,Controls,Steering,Online,Replays,Hud,Updates}
     private static readonly string[] Tabs={"AUDIO","DISPLAY & GRAPHICS","GAMEPLAY","CONTROLS","STEERING & WHEEL","ONLINE","REPLAYS","HUD & MAP","UPDATES"};
     private static readonly int[] HudSizeGroups={1,2,3,6,7,4,9,8,10};
@@ -212,7 +211,7 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
     private bool Modal=>bindingChoice||pending!=Command.None||options.DisplayConfirmationPending||(bindings!=null&&bindings.IsCapturing);
     private int BindingFirstSelection=>controllerDevices!=null?2:1;
     private bool DeviceRowSelected=>controllerDevices!=null&&selection==1;
-    private int Rows=>hudSizesOpen?HudSizeGroups.Length:tab==8?1:tab==7?6:tab==6?4:tab==5?3:tab==0?6:tab==4?9:tab==2?7:tab==1?11:bindings!=null?Idas3ControlBindings.ActionCount+BindingFirstSelection-1:0;
+    private int Rows=>hudSizesOpen?HudSizeGroups.Length:tab==8?1:tab==7?6:tab==6?4:tab==5?4:tab==0?6:tab==4?9:tab==2?7:tab==1?11:bindings!=null?Idas3ControlBindings.ActionCount+BindingFirstSelection-1:0;
     private static int Wrap(int value,int count)=>(value%count+count)%count;
     private void Update(){
         double now=Time.realtimeSinceStartupAsDouble;options?.Tick(now);
@@ -339,6 +338,7 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
         }else if(tab==5){
             if(row==0)v.communityTimes=!v.communityTimes;
             if(row==2)v.discordPresence=!v.discordPresence;
+            if(row==3)v.liveReplays=!v.liveReplays;
         }else if(tab==4){
             if(row==0)v.controllerResponse=Wrap(v.controllerResponse+direction,ControllerResponses.Length);
             if(row==1)v.SteeringDeadzone=Mathf.Clamp(Mathf.Round(v.SteeringDeadzone*100)+direction,0,30)/100f;
@@ -359,23 +359,26 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
     }
     private void Styles(){
         if(label!=null)return;
-        label=new GUIStyle(GUI.skin.label){fontSize=18,padding=new RectOffset(0,0,0,0),clipping=TextClipping.Clip};label.normal.textColor=Color.white;
-        small=new GUIStyle(label){fontSize=13};wrapped=new GUIStyle(small){wordWrap=true};
-        heading=new GUIStyle(label){fontSize=24,fontStyle=FontStyle.Bold};
-        title=new GUIStyle(heading){fontSize=40,fontStyle=FontStyle.BoldAndItalic};
-        button=new GUIStyle(label){fontSize=16,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter};
+        label=Theme.Type(16);
+        small=Theme.Type(13);
+        wrapped=new GUIStyle(small){wordWrap=true,alignment=TextAnchor.UpperLeft};
+        heading=Theme.Type(20,FontStyle.Bold);
+        title=Theme.Type(26,FontStyle.Bold);
+        leftAction=Theme.Type(17);
+        courseLabel=Theme.Type(14,FontStyle.Normal,TextAnchor.MiddleRight);
+        button=Theme.Type(15,FontStyle.Bold,TextAnchor.MiddleCenter);
         bindingButton=new GUIStyle(button){fontSize=13};
         attractPromptStyle=new GUIStyle(button){fontSize=13};
     }
-    private static void Fill(Rect rect,Color color){var before=GUI.color;GUI.color=color;GUI.DrawTexture(rect,Texture2D.whiteTexture);GUI.color=before;}
-    private static void Frame(Rect rect,Color color){Fill(new Rect(rect.x,rect.y,rect.width,1),color);Fill(new Rect(rect.x,rect.yMax-1,rect.width,1),color);Fill(new Rect(rect.x,rect.y,1,rect.height),color);Fill(new Rect(rect.xMax-1,rect.y,1,rect.height),color);}
-    private void Text(Rect rect,string value,GUIStyle style,Color? color=null,bool translate=true){var before=GUI.contentColor;GUI.contentColor=color??(style==small||style==wrapped?Muted:Color.white);Idas3MenuLocalization.Label(rect,value,style,translate);GUI.contentColor=before;}
+    private static void Fill(Rect rect,Color color)=>Theme.Fill(rect,color);
+    private static void Frame(Rect rect,Color color)=>Theme.Border(rect,color);
+    private void Text(Rect rect,string value,GUIStyle style,Color? color=null,bool translate=true)
+        =>Theme.Text(rect,value,style,color??(style==small||style==wrapped?Muted:Color.white),translate);
     private bool Button(Rect rect,string value,bool active=false,bool enabled=true,bool primary=false,GUIStyle textStyle=null){
-        bool hover=enabled&&rect.Contains(Event.current.mousePosition);
-        Fill(rect,!enabled?Panel:primary?Red:hover||active?Raised:Panel);Frame(rect,active?Red:Edge);
-        if(active)Fill(new Rect(rect.x,rect.y,4,rect.height),Red);
-        Text(rect,value,textStyle??button,enabled?Color.white:Muted*.7f);
-        bool before=GUI.enabled;GUI.enabled=before&&enabled;bool pressed=GUI.Button(rect,GUIContent.none,GUIStyle.none);GUI.enabled=before;return pressed;
+        bool before=GUI.enabled;GUI.enabled=before&&enabled;
+        bool plain=value=="×"||value=="‹"||value=="›"||value=="-"||value=="+";
+        try{return Theme.Button(rect,value,textStyle??button,active,primary,plain);}
+        finally{GUI.enabled=before;}
     }
     private void OnGUI(){
         if(HudEditor!=null&&HudEditor.IsOpen)return;
@@ -403,26 +406,37 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
                 }
                 return;
             }
-            Fill(new Rect(0,0,Screen.width,Screen.height),new Color(0,0,0,.82f));
+            bool compact=!showOptions&&!localRankingsOpen;
+            float width=compact?410:Width,height=compact?364:Height;
+            Fill(new Rect(0,0,Screen.width,Screen.height),Theme.Shade);
             float scale=Mathf.Min(1.5f,Mathf.Min(Screen.width/(Width+32),Screen.height/(Height+24)));
-            GUI.matrix=Matrix4x4.TRS(new Vector3((Screen.width-Width*scale)*.5f,(Screen.height-Height*scale)*.5f,0),Quaternion.identity,new Vector3(scale,scale,1));
-            Fill(new Rect(0,0,Width,Height),Ink);Frame(new Rect(0,0,Width,Height),Edge);Fill(new Rect(0,0,Width,5),Red);
-            Fill(new Rect(0,108,Width,1),Edge);
-            Text(new Rect(30,18,630,52),AttractOptions?"GAME SETTINGS":showOptions?"OPTIONS":online?"RACE MENU":"PAUSED",title);
-            Text(new Rect(33,77,660,23),AttractOptions?"INITIAL D  /  ATTRACT SCREEN":"INITIAL D  /  "+courseName.ToUpperInvariant(),small);
-            if(AttractOptions)Text(new Rect(750,33,238,27),"BACK TO ATTRACT",small);
-            else if(online){Fill(new Rect(728,37,9,9),Red);Text(new Rect(750,29,238,26),"LIVE RACE CONTINUES",button);}
-            else Text(new Rect(782,33,198,27),"TAKE A BREATHER",small);
-            Text(new Rect(710,77,295,23),Updates!=null&&Updates.State==Idas3Updates.CheckState.Available?"UPDATE AVAILABLE — UPDATES":"v"+Application.version,small,Updates!=null&&Updates.State==Idas3Updates.CheckState.Available?PromptYellow:Muted);
-            if(Button(new Rect(984,22,34,35),"×")){Back();if(!IsOpen)return;}
-            bool enabled=GUI.enabled;GUI.enabled=enabled&&!Modal&&!BindingInputBlocked;
+            GUI.matrix=Matrix4x4.TRS(new Vector3((Screen.width-width*scale)*.5f,(Screen.height-height*scale)*.5f,0),Quaternion.identity,new Vector3(scale,scale,1));
+            if(Modal){
+                GUI.matrix=Matrix4x4.TRS(new Vector3((Screen.width-Width*scale)*.5f,(Screen.height-Height*scale)*.5f,0),Quaternion.identity,new Vector3(scale,scale,1));
+                if(bindingChoice)BindingChoiceView();
+                else if(bindings!=null&&bindings.IsCapturing)BindingCaptureView();
+                else if(options.DisplayConfirmationPending)DisplayConfirmation();
+                else ExitConfirmation();
+                return;
+            }
+            Theme.Glass(new Rect(0,0,width,height));
+            Text(new Rect(28,15,compact?180:520,46),compact?online?"RACE MENU":"PAUSED":AttractOptions?"GAME SETTINGS":"OPTIONS",title);
+            if(compact)Text(new Rect(205,21,142,36),courseName,courseLabel,Muted,false);
+            else if(Updates!=null&&Updates.State==Idas3Updates.CheckState.Available)
+                Text(new Rect(570,21,398,36),"UPDATE AVAILABLE — UPDATES",courseLabel);
+            else if(!AttractOptions)Text(new Rect(570,21,398,36),online?"LIVE RACE CONTINUES":courseName,courseLabel,Muted,online);
+            Fill(new Rect(26,74,width-52,1),Theme.Rule);
+            if(Button(new Rect(width-54,21,34,34),"×")){Back();if(!IsOpen)return;}
+            bool enabled=GUI.enabled;GUI.enabled=enabled&&!BindingInputBlocked;
             if(localRankingsOpen)LocalRankingsView();else if(showOptions)OptionsView();else MainView();
             GUI.enabled=enabled;
-            Fill(new Rect(24,630,Width-48,1),Edge);
-            Text(new Rect(32,646,974,22),showOptions&&tab==3?"↑ ↓  DEVICE / ACTION    ← →  DEVICE / SLOT    ENTER / A  REBIND    ESC / B  BACK":"↑ ↓  SELECT    ← →  CHANGE    ENTER / A  CONFIRM    ESC / B  BACK",small);
-            if(bindingChoice)BindingChoiceView();
-            else if(bindings!=null&&bindings.IsCapturing)BindingCaptureView();
-            else if(options.DisplayConfirmationPending)DisplayConfirmation();else if(pending!=Command.None)ExitConfirmation();
+            if(!compact){
+                Fill(new Rect(26,632,Width-52,1),Edge);
+                string hint=wheelNavigation?Idas3MenuLocalization.T("STEERING: SELECT\nACCEL: EDIT / DONE\nBRAKE: BACK\nAPPLY to save").Replace("\n","    "):
+                    showOptions&&tab==3?"↑ ↓  DEVICE / ACTION    ← →  DEVICE / SLOT    ENTER / A  REBIND    ESC / B  BACK":
+                    "↑ ↓  SELECT    ← →  CHANGE    ENTER / A  CONFIRM    ESC / B  BACK";
+                Text(new Rect(30,643,978,24),hint,small);
+            }
         }finally{
             GUI.matrix=oldMatrix;
             if(diagnostic){GL.PopMatrix();RenderTexture.active=previousTarget;diagnosticTarget=null;DiagnosticCaptureReady=true;}
@@ -452,45 +466,44 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
         float width=Mathf.Ceil(size.x)+2*padding,height=Mathf.Ceil(size.y)+Mathf.Ceil(8*scale)+2;
         var rect=new Rect(right-width,bottom-height,width,height);
         GUI.matrix=Matrix4x4.identity;
-        Fill(rect,new Color(0,0,0,.58f));
-        Text(new Rect(rect.x+padding-2,rect.y+2,rect.width-2*padding+4,rect.height-4),text,attractPromptStyle,PromptYellow);
+        Theme.Window(rect);
+        Text(new Rect(rect.x+padding-2,rect.y+2,rect.width-2*padding+4,rect.height-4),text,attractPromptStyle,Color.white);
         if(Updates!=null&&Updates.State==Idas3Updates.CheckState.Available){
             var updateRect=new Rect(rect.x,rect.y-height-4,rect.width,height);
-            Fill(updateRect,new Color(0,0,0,.75f));
-            Text(new Rect(updateRect.x+padding-2,updateRect.y+2,updateRect.width-2*padding+4,updateRect.height-4),"UPDATE AVAILABLE — OPTIONS > UPDATES",attractPromptStyle,PromptYellow);
+            Theme.Window(updateRect);
+            Text(new Rect(updateRect.x+padding-2,updateRect.y+2,updateRect.width-2*padding+4,updateRect.height-4),"UPDATE AVAILABLE — OPTIONS > UPDATES",attractPromptStyle,Color.white);
         }
         if(AttractHoldProgress>0){
             Fill(new Rect(rect.x,rect.yMax-2,rect.width,2),Edge);
-            Fill(new Rect(rect.x,rect.yMax-2,Mathf.Round(rect.width*AttractHoldProgress),2),PromptYellow);
+            Fill(new Rect(rect.x,rect.yMax-2,Mathf.Round(rect.width*AttractHoldProgress),2),Red);
         }
     }
+    private static readonly string[] SoloActions={"RESUME","OPTIONS","RESTART RACE","RETURN TO COURSE SELECT","QUIT GAME"};
+    private static readonly string[] OnlineActions={"RESUME","OPTIONS","LEAVE ONLINE BATTLE","QUIT GAME"};
     private void MainView(){
-        string[] actions=online?new[]{"RESUME","OPTIONS","LEAVE ONLINE BATTLE","QUIT GAME"}:
-            new[]{"RESUME","OPTIONS","RESTART RACE",canRetire?"RETIRE RACE":"RETURN TO COURSE SELECT","QUIT GAME"};
+        var actions=online?OnlineActions:SoloActions;
         for(int i=0;i<actions.Length;++i){
             bool allowed=online||i!=2||canRestart;
-            if(Button(new Rect(30,139+i*87,320,65),actions[i],selection==i,allowed,i==0))MainAction(i);
+            var rect=new Rect(24,92+i*50,362,44);
+            string action=!online&&i==3&&canRetire?"RETIRE RACE":actions[i];
+            Theme.Control(rect,selection==i,allowed,plain:true);
+            Text(new Rect(rect.x+15,rect.y,rect.width-30,rect.height),action,leftAction,allowed?Color.white:Theme.Disabled);
+            if(GUI.Button(rect,GUIContent.none,GUIStyle.none)&&allowed)MainAction(i);
         }
-        Fill(new Rect(378,139,631,412),Panel);Fill(new Rect(378,139,5,66),Red);
-        Text(new Rect(404,160,573,37),online?"THE BATTLE IS STILL ON":"YOUR NEXT CORNER CAN WAIT",heading);
-        Text(new Rect(405,215,554,72),online?"Opening this menu does not pause either driver. Return to the road when you are ready.":"Your race is paused. Adjust your settings, check the controls, or return to the road.",wrapped);
-        SummaryRow(308,"CAMERA",CameraModes[options.Current.defaultCamera]);
-        SummaryRow(370,"DISPLAY",options.Current.width+" × "+options.Current.height+"  /  "+Idas3MenuLocalization.T(DisplayModes[options.Current.displayMode]));
-        SummaryRow(432,"AUDIO",Idas3MenuLocalization.Format("{0}% MASTER VOLUME",Mathf.RoundToInt(options.Current.masterVolume*100)));
-        Text(new Rect(405,562,573,45),online?"Leaving ends your participation in this battle.":"Restarting or leaving discards the current race attempt.",wrapped);
-    }
-    private void SummaryRow(float y,string name,string value){
-        Fill(new Rect(405,y-8,573,1),Edge);Text(new Rect(405,y+1,180,22),name,small);
-        Text(new Rect(570,y-2,405,31),value,label);
+        if(online)Text(new Rect(29,303,352,35),"LIVE RACE CONTINUES",small);
     }
     private void OptionsView(){
-        const float categoryTop=139,categoryStep=40,categoryHeight=34;
-        for(int i=0;i<Tabs.Length;++i){var rect=new Rect(30,categoryTop+i*categoryStep,207,categoryHeight);if(Button(rect,Tabs[i],tab==i))SelectTab(i);if(selection==0&&tab==i)Frame(rect,Color.white);}
-        Text(new Rect(31,categoryTop+Tabs.Length*categoryStep+5,205,80),wheelNavigation?"STEERING: SELECT\nACCEL: EDIT / DONE\nBRAKE: BACK\nAPPLY to save":"CHOOSE CATEGORY\n↑ ↓ / STEERING\nCONFIRM to edit\nBACK to categories",wrapped);
-        Fill(new Rect(262,130,748,413),Panel);
-        Text(new Rect(282,144,660,36),hudSizesOpen?"HUD & MAP / SIZES":tab==3?"CONTROLLER & KEYBOARD":Tabs[tab],heading);
-        if(selection==0)Frame(new Rect(276,139,716,42),Red);
-        if(wheelEditing)Text(new Rect(760,148,225,27),"STEERING: CHANGE",small,Color.white);
+        for(int i=0;i<Tabs.Length;++i){
+            var rect=new Rect(26,103+i*47,215,40);
+            if(tab==i&&selection!=0)Fill(new Rect(rect.x,rect.y+5,2,rect.height-10),Red);
+            Theme.Control(rect,tab==i&&selection==0,plain:true);
+            Text(new Rect(rect.x+13,rect.y,rect.width-20,rect.height),Tabs[i],label,i==tab?Color.white:Muted);
+            if(GUI.Button(rect,GUIContent.none,GUIStyle.none))SelectTab(i);
+        }
+        Fill(new Rect(258,102,1,442),Edge);
+        Text(new Rect(290,107,660,38),hudSizesOpen?"HUD & MAP / SIZES":tab==3?"CONTROLLER & KEYBOARD":Tabs[tab],heading);
+        Fill(new Rect(290,161,692,1),Edge);
+        if(wheelEditing)Text(new Rect(758,110,224,32),"STEERING: CHANGE",courseLabel);
         var v=options.Draft;
         if(tab==0){
             VolumeRow(0,"MASTER",v.masterVolume,value=>v.masterVolume=value);
@@ -542,7 +555,8 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
             ChoiceRow(0,"COMMUNITY TIMES",v.communityTimes?"ON":"OFF");
             if(Button(new Rect(282,256,692,39),UseLocalRankings?"LOCAL LEADERBOARD":"VIEW LEADERBOARDS",selection==2)){selection=2;OpenRankings();}
             ChoiceRow(2,"DISCORD RICH PRESENCE",v.discordPresence?"ON":"OFF");
-            Text(new Rect(288,436,681,48),selection==3?"Shows your game activity in the Discord desktop app.":UseLocalRankings?"Local rankings include Time Attack results from every save slot on this installation.":"Community Times shares race times only. Replays stay on this computer. Turning sharing off stops new submissions; posted times remain.",wrapped);
+            ChoiceRow(3,"LIVE REPLAYS",v.liveReplays?"ON":"OFF");
+            Text(new Rect(288,436,681,48),selection==4?"While queued on a built-in course, share your live run, online name and battle level on other players' attract screens.":selection==3?"Shows your game activity in the Discord desktop app.":UseLocalRankings?"Local rankings include Time Attack results from every save slot on this installation.":"Community Times shares race times only. Replays stay on this computer. Turning sharing off stops new submissions; posted times remain.",wrapped);
             Text(new Rect(288,490,681,45),CommunityStatus,wrapped);
         }else if(tab==6){
             if(Button(new Rect(282,197,692,39),"OPEN REPLAY LIBRARY",selection==1))queued=Command.Replays;
@@ -564,7 +578,7 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
             ChoiceRow(6,"INVERT FORCE",v.wheelFeedbackInvert?"ON":"OFF");
             ChoiceRow(7,"CONTROLLER VIBRATION",v.controllerVibration?"ON":"OFF");
             SliderRow(8,"VIBRATION STRENGTH",v.controllerVibrationStrength,1,value=>v.controllerVibrationStrength=value);
-            Text(new Rect(288,532,681,18),selection>=8?"Vibration uses the active controller. Pausing or losing focus stops it.":selection<=3?"Deadzone is saved separately for each response profile.":wheelFeedback?.StatusText??"Wheel feedback is unavailable.",wrapped);
+            Text(new Rect(288,528,693,22),selection>=8?"Vibration uses the active controller. Pausing or losing focus stops it.":selection<=3?"Deadzone is saved separately for each response profile.":wheelFeedback?.StatusText??"Wheel feedback is unavailable.",wrapped);
         }else if(tab==8){
             if(Button(new Rect(282,197,692,43),Updates?.ButtonLabel??"CHECK FOR UPDATES",selection==1,AttractOptions&&Updates!=null&&Updates.CanActivate)){selection=1;Updates.Activate();}
             Text(new Rect(288,273,681,70),!AttractOptions?"Return to the title screen to check for updates.":Updates?.Message??"Update checking is unavailable.",wrapped);
@@ -574,18 +588,19 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
         bool unsaved=tab==3?bindings!=null&&bindings.HasUnsavedChanges:options.HasUnsavedChanges;
         string error=tab==3?bindings?.LastError:options.LastError;
         string captureError=tab==3?bindings?.CaptureError:null;
-        string status=!string.IsNullOrEmpty(error)?error:!string.IsNullOrEmpty(captureError)?captureError:!string.IsNullOrEmpty(notice)?notice:tab==3&&!string.IsNullOrEmpty(bindings?.LastNotice)?bindings.LastNotice:unsaved?"UNSAVED CHANGES — APPLY to save; leaving settings discards changes.":"Settings are saved on this computer.";
-        Text(new Rect(274,552,730,25),status,small,unsaved?Color.white:Muted);
-        if(Button(new Rect(262,583,177,35),"RESET DEFAULTS",selection==Rows+1)){
+        string status=!string.IsNullOrEmpty(error)?error:!string.IsNullOrEmpty(captureError)?captureError:!string.IsNullOrEmpty(notice)?notice:tab==3&&!string.IsNullOrEmpty(bindings?.LastNotice)?bindings.LastNotice:unsaved?"UNSAVED CHANGES — APPLY to save; leaving settings discards changes.":"";
+        if(status.Length>0)
+            Text(new Rect(281,552,725,25),status,small,Color.white);
+        if(Button(new Rect(286,581,183,38),"RESET DEFAULTS",selection==Rows+1)){
             ResetDefaults();
         }
-        if(Button(new Rect(458,583,254,35),"APPLY",selection==Rows+2,true,true))Apply();
-        if(Button(new Rect(731,583,279,35),"BACK",selection==Rows+3))Back();
+        if(Button(new Rect(634,581,167,38),"APPLY",selection==Rows+2,true,true))Apply();
+        if(Button(new Rect(814,581,168,38),"BACK",selection==Rows+3))Back();
     }
     private void VolumeRow(int row,string name,float value,Action<float> set){
         float y=200+row*56;var rect=new Rect(278,y-5,714,55);if(selection==row+1)Frame(rect,Red);
         Text(new Rect(290,y+5,231,32),name,label);
-        float before=value;value=GUI.HorizontalSlider(new Rect(557,y+13,317,20),value,0,Idas3GameOptions.MaximumVolume);
+        float before=value;value=Theme.Slider(new Rect(557,y+11,317,20),value,0,Idas3GameOptions.MaximumVolume);
         if(!Mathf.Approximately(before,value)){selection=row+1;set(value);notice="";}
         Text(new Rect(900,y+5,78,33),Mathf.RoundToInt(value*100)+"%",button);
     }
@@ -598,9 +613,9 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
     private void FovRow(int row,Idas3GameOptions.Values value){
         float y=RowY(row);
         if(selection==row+1)Frame(new Rect(278,y,714,35),Red);
-        Text(new Rect(290,y+5,294,31),"FIELD OF VIEW",label);
+        Text(new Rect(290,y,294,35),"FIELD OF VIEW",label);
         if(Button(new Rect(595,y+2,34,29),"-")){selection=row+1;Adjust(row,-1);}
-        float next=GUI.HorizontalSlider(new Rect(643,y+13,208,20),value.cameraFovPercent,Idas3GameOptions.MinimumCameraFovPercent,Idas3GameOptions.MaximumCameraFovPercent);
+        float next=Theme.Slider(new Rect(643,y+8,208,20),value.cameraFovPercent,Idas3GameOptions.MinimumCameraFovPercent,Idas3GameOptions.MaximumCameraFovPercent);
         int percent=Mathf.RoundToInt(next);
         if(percent!=value.cameraFovPercent){selection=row+1;value.cameraFovPercent=percent;notice="";}
         Text(new Rect(855,y+5,85,29),value.cameraFovPercent+"%",button);
@@ -609,18 +624,18 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
     private void SliderRow(int row,string name,float value,float maximum,Action<float> set){
         float y=RowY(row);bool compact=CompactRows;
         if(selection==row+1)Frame(new Rect(278,y,714,tab==4?31:compact?35:49),Red);
-        Text(new Rect(290,y+(tab==4?3:compact?7:13),294,tab==4?26:31),name,label);
-        float next=GUI.HorizontalSlider(new Rect(595,y+(compact?13:18),279,20),value,0,maximum);
+        Text(new Rect(290,y,294,tab==4?31:compact?35:49),name,label);
+        float next=Theme.Slider(new Rect(595,y+(compact?6:14),279,20),value,0,maximum);
         if(!Mathf.Approximately(next,value)){selection=row+1;set(Mathf.Round(next*100)/100f);notice="";}
         Text(new Rect(899,y+(tab==4?3:compact?5:8),79,tab==4?26:33),Mathf.RoundToInt(next*100)+"%",button);
     }
     private void ChoiceRow(int row,string name,string value,bool translateValue=true){
-        float y=RowY(row);bool compact=CompactRows;
-        if(selection==row+1)Frame(new Rect(278,y,714,tab==1?28:tab==4?31:compact?35:49),Red);
-        Text(new Rect(290,y+(tab==1||tab==4?2:compact?5:13),294,tab==1||tab==4?26:31),name,label);
-        if(Button(new Rect(595,y+(compact?2:7),34,tab==1?25:compact?29:35),"‹")){selection=row+1;Adjust(row,-1);}
-        Text(new Rect(636,y+(tab==1||tab==4?2:compact?5:8),304,tab==1||tab==4?26:33),value,button,translate:translateValue);
-        if(Button(new Rect(948,y+(compact?2:7),34,tab==1?25:compact?29:35),"›")){selection=row+1;Adjust(row,1);}
+        float y=RowY(row),height=tab==1?28:tab==4?31:CompactRows?35:49;
+        if(selection==row+1)Frame(new Rect(278,y,714,height),Red);
+        Text(new Rect(290,y,294,height),name,label);
+        if(Button(new Rect(595,y+1,34,height-2),"‹")){selection=row+1;Adjust(row,-1);}
+        Text(new Rect(636,y,304,height),value,button,translate:translateValue);
+        if(Button(new Rect(948,y+1,34,height-2),"›")){selection=row+1;Adjust(row,1);}
     }
     private void ControlsView(){
         if(bindings==null){Text(new Rect(288,206,690,45),"Control bindings are unavailable.",wrapped);return;}
@@ -684,8 +699,8 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
         }
     }
     private void ModalFrame(string headingText,string body){
-        Fill(new Rect(0,0,Width,Height),new Color(0,0,0,.88f));Fill(new Rect(218,202,604,278),Panel);Frame(new Rect(218,202,604,278),Edge);
-        Fill(new Rect(218,202,604,4),Red);Text(new Rect(248,229,545,44),headingText,heading);
+        Theme.Glass(new Rect(218,202,604,278));
+        Text(new Rect(248,229,545,44),headingText,heading);
         Text(new Rect(248,287,539,88),body,wrapped);
     }
     private void DisplayConfirmation(){

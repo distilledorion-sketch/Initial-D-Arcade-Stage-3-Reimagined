@@ -104,8 +104,29 @@ internal static class Idas3MenuGui
 {
     public static void Label(string text,params GUILayoutOption[] options)=>GUILayout.Label(Idas3MenuLocalization.T(text),Idas3MenuLocalization.Style(GUI.skin.label),options);
     public static void Label(string text,GUIStyle style,params GUILayoutOption[] options)=>GUILayout.Label(Idas3MenuLocalization.T(text),Idas3MenuLocalization.Style(style),options);
-    public static bool Button(string text,params GUILayoutOption[] options)=>GUILayout.Button(Idas3MenuLocalization.T(text),Idas3MenuLocalization.Style(GUI.skin.button),options);
-    public static bool Toggle(bool value,string text,GUIStyle style,params GUILayoutOption[] options)=>GUILayout.Toggle(value,Idas3MenuLocalization.T(text),Idas3MenuLocalization.Style(style),options);
+    static GUIStyle panel,button,layout;
+    static GUIStyle ButtonLayout
+    {
+        get{
+            if(layout==null)layout=new GUIStyle(GUI.skin.button){
+                fontSize=13,fixedHeight=0,wordWrap=false,margin=new RectOffset(2,2,2,2),padding=new RectOffset(6,6,2,2)
+            };
+            return Idas3MenuLocalization.Style(layout);
+        }
+    }
+    public static void BeginPanel(Rect rect)
+    {
+        if(panel==null)panel=new GUIStyle{padding=GUI.skin.box.padding};
+        GUILayout.BeginArea(rect,panel);
+    }
+    public static bool Button(string text,params GUILayoutOption[] options)=>SelectedButton(false,text,true,options);
+    public static bool SelectedButton(bool selected,string text,bool translate,params GUILayoutOption[] options)
+    {
+        if(button==null)button=Idas3MenuTheme.Type(13,FontStyle.Normal,TextAnchor.MiddleCenter);
+        string label=translate?Idas3MenuLocalization.T(text):text;
+        var rect=GUILayoutUtility.GetRect(new GUIContent(label),ButtonLayout,options);
+        return Idas3MenuTheme.Button(rect,label,button,selected,translate:false);
+    }
     public static void RawLabel(string text,params GUILayoutOption[] options)=>GUILayout.Label(text,Idas3MenuLocalization.Style(GUI.skin.label),options);
-    public static bool RawButton(string text,params GUILayoutOption[] options)=>GUILayout.Button(text,Idas3MenuLocalization.Style(GUI.skin.button),options);
+    public static bool RawButton(string text,params GUILayoutOption[] options)=>SelectedButton(false,text,false,options);
 }

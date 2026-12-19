@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using Theme=Idas3MenuTheme;
 
 // The host supplies the original catalog, owns eligibility/input and commits
 // selections through native validation. Preview playback never commits a race choice.
@@ -32,10 +33,8 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
     // Display order is independent of persisted/native category IDs.
     private static readonly int[] StageIds={0,1,2,10,3,4,5,6,7,8,11,9};
     private static readonly string[] StageLabels={"All songs","Arcade Stage 1","Arcade Stage 2","Special Stage","Arcade Stage 3","Arcade Stage 4","Arcade Stage 5","Arcade Stage 6","Arcade Stage 7","Arcade Stage 8","The Arcade · S5","Custom music"};
-    private static readonly Color Ink=new Color32(11,12,15,255),Panel=new Color32(22,24,29,255);
-    private static readonly Color Edge=new Color32(54,57,65,255),White=new Color32(245,245,248,255);
-    private static readonly Color Yellow=new Color32(246,98,109,255),Red=new Color32(222,31,52,255);
-    private static readonly Color Muted=new Color32(154,159,170,255),Blue=new Color32(46,30,37,255);
+    private static readonly Color Panel=Theme.Shade,Edge=Theme.Division,White=Color.white;
+    private static readonly Color Red=Theme.Red,Muted=Theme.Secondary;
     private Entry[] entries=Array.Empty<Entry>();
     private readonly List<int> visible=new List<int>();
     private int selectedId=-1,selection,firstRow,stageFilter,blockThroughFrame=-1;
@@ -216,7 +215,7 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
         }
         label=new GUIStyle(GUI.skin.label){font=uiFont,fontSize=18,padding=new RectOffset(0,0,0,0),clipping=TextClipping.Clip};label.normal.textColor=White;
         small=new GUIStyle(label){fontSize=12};artistStyle=new GUIStyle(label){fontSize=13};
-        titleStyle=new GUIStyle(label){fontSize=35,fontStyle=FontStyle.BoldAndItalic};
+        titleStyle=new GUIStyle(label){fontSize=26,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleLeft};
         button=new GUIStyle(label){fontSize=15,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter};
         stageButton=new GUIStyle(button){fontSize=14,wordWrap=false};
         numberStyle=new GUIStyle(label){fontSize=12,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter};
@@ -226,12 +225,7 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
     }
     private static void Fill(Rect rect,Color color)
     {
-        var before=GUI.color;GUI.color=color;GUI.DrawTexture(rect,Texture2D.whiteTexture);GUI.color=before;
-    }
-    private static void Frame(Rect rect,Color color)
-    {
-        Fill(new Rect(rect.x,rect.y,rect.width,1),color);Fill(new Rect(rect.x,rect.yMax-1,rect.width,1),color);
-        Fill(new Rect(rect.x,rect.y,1,rect.height),color);Fill(new Rect(rect.xMax-1,rect.y,1,rect.height),color);
+        Theme.Fill(rect,color);
     }
     private void Text(Rect rect,string text,GUIStyle style,Color? color=null,bool translate=true)
     {
@@ -239,9 +233,8 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
     }
     private bool Button(Rect rect,string text,bool active=false,GUIStyle style=null)
     {
-        bool enabled=GUI.enabled,hover=enabled&&rect.Contains(Event.current.mousePosition);
-        Fill(rect,active&&enabled?Red:hover?Blue:Panel);Frame(rect,active&&enabled?Red:Edge);
-        Text(rect,text,style??button,!enabled?Muted:White);return GUI.Button(rect,GUIContent.none,GUIStyle.none);
+        bool plain=text=="×"||text=="‹"||text=="›"||text=="▶"||text=="Ⅱ"||text=="★"||text=="☆";
+        return Theme.Button(rect,text,style??button,active&&GUI.enabled,plain:plain);
     }
     private static Rect SafeRect()
     {
@@ -281,31 +274,30 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
             if(width<=0)return;
         }
         GUI.matrix=Matrix4x4.TRS(new Vector3(x,y,0),Quaternion.identity,new Vector3(scale,scale,1));
-        Fill(new Rect(0,0,width,height),inModsPicker?Panel:new Color(0,0,0,.72f));
+        Theme.Window(new Rect(0,0,width,height));
         string prompt=Idas3MenuLocalization.Format(inModsPicker?"HOLD {0} FOR MUSIC":"HOLD {0}  /  MUSIC SELECT",viewChangeLabel.ToUpperInvariant());
-        Text(new Rect(8,1,width-16,height-2),prompt,button,Yellow,false);
+        Text(new Rect(8,1,width-16,height-2),prompt,button,White,false);
         if(GUI.Button(new Rect(0,0,width,height),GUIContent.none,GUIStyle.none))HintPressed?.Invoke();
-        if(holdProgress>0){Fill(new Rect(0,height-2,width,2),Edge);Fill(new Rect(0,height-2,width*holdProgress,2),Yellow);}
+        if(holdProgress>0){Fill(new Rect(0,height-2,width,2),Edge);Fill(new Rect(0,height-2,width*holdProgress,2),Red);}
     }
     private void DrawPicker()
     {
         var safe=SafeRect();float scale=Mathf.Min(1.5f,Mathf.Min(safe.width/(Width+40),safe.height/(Height+40)));
-        Fill(new Rect(0,0,Screen.width,Screen.height),new Color(0,0,0,.75f));
+        Fill(new Rect(0,0,Screen.width,Screen.height),Theme.Shade);
         GUI.matrix=Matrix4x4.TRS(new Vector3(safe.x+(safe.width-Width*scale)*.5f,safe.y+(safe.height-Height*scale)*.5f,0),Quaternion.identity,new Vector3(scale,scale,1));
-        Fill(new Rect(0,0,Width,Height),Ink);Frame(new Rect(0,0,Width,Height),Edge);Fill(new Rect(0,0,Width,4),Red);
-        Text(new Rect(26,17,500,48),"SOUND ROOM",titleStyle);
-        Text(new Rect(28,64,650,20),"RACE MUSIC",small,Muted);
+        Theme.Glass(new Rect(0,0,Width,Height));
+        Text(new Rect(26,20,500,48),"SOUND ROOM",titleStyle);
         if(clearSearchFocus){GUI.FocusControl(null);clearSearchFocus=false;}
         bool beforeEnabled=GUI.enabled;GUI.enabled=beforeEnabled&&!DeleteConfirmationOpen;
         if(Button(new Rect(1054,24,40,36),"×"))SetOpen(false);
         GUI.enabled=beforeEnabled&&!Busy&&!DeleteConfirmationOpen;
-        Fill(new Rect(24,96,1072,1),Edge);
+        Fill(new Rect(24,86,1072,1),Theme.Rule);
         Text(new Rect(28,110,166,20),"LIBRARY",small,Muted);
         DiagnosticStageLabelsFit=true;
         for(int i=0;i<StageIds.Length;++i){
             var rect=new Rect(24,141+i*31,172,29);bool active=stageFilter==StageIds[i]&&!favoritesOnly;
-            Fill(rect,active?Panel:Ink);if(active)Fill(new Rect(rect.x,rect.y,3,rect.height),Red);
-            Text(new Rect(rect.x+12,rect.y+6,rect.width-20,20),StageLabels[i],artistStyle,active?White:Muted);
+            Theme.Control(rect,active,plain:true);
+            Text(new Rect(rect.x+12,rect.y+5,rect.width-20,20),StageLabels[i],artistStyle,active?White:Muted);
             DiagnosticStageLabelsFit&=Idas3MenuLocalization.Style(artistStyle).CalcSize(new GUIContent(Idas3MenuLocalization.T(StageLabels[i]))).x<rect.width-20;
             if(GUI.Button(rect,GUIContent.none,GUIStyle.none)){BlurSearch();ChangeStage(StageIds[i]);}
         }
@@ -313,8 +305,10 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
         if(Button(new Rect(24,566,172,34),"+ ADD MUSIC")){BlurSearch();StopPreview();Selected?.Invoke(Idas3CustomRaceMusic.AddId);}
         Fill(new Rect(212,110,1,490),Edge);
         GUI.SetNextControlName("SoundRoomSearch");
-        var changed=GUI.TextField(new Rect(230,110,389,36),query,120,searchStyle);
+        var searchRect=new Rect(230,110,389,36);
+        var changed=GUI.TextField(searchRect,query,120,Idas3MenuLocalization.Style(searchStyle));
         SearchFocused=GUI.GetNameOfFocusedControl()=="SoundRoomSearch";
+        if(SearchFocused)Theme.Border(searchRect,Red);
         if(changed!=query)Search(changed);
         if(query.Length==0&&!SearchFocused)Text(new Rect(241,119,368,23),"Search songs or artists",artistStyle,Muted);
         if(Button(new Rect(629,110,137,36),sortByTitle?"TITLE A–Z":"TRACK ORDER")){BlurSearch();sortByTitle=!sortByTitle;RebuildList(true);}
@@ -330,15 +324,15 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
         }
         for(int row=0;row<VisibleRows&&firstRow+row<visible.Count;++row)DrawRow(firstRow+row,row);
         if(visible.Count==0)Text(new Rect(240,315,510,55),"No songs found",button,Muted);
-        // Always visible: a full thumb for one page, proportionally shorter for longer lists.
-        firstRow=Mathf.RoundToInt(GUI.VerticalScrollbar(new Rect(773,192,10,398),firstRow,VisibleRows,0,Math.Max(VisibleRows,visible.Count)));
+        if(visible.Count>VisibleRows)
+            firstRow=Mathf.RoundToInt(GUI.VerticalScrollbar(new Rect(773,192,10,398),firstRow,VisibleRows,0,visible.Count));
         Fill(new Rect(800,110,1,490),Edge);
         DrawPlayer();
         GUI.enabled=beforeEnabled;
         Fill(new Rect(24,614,1072,1),Edge);
         string message=Busy?"Loading music…":!string.IsNullOrEmpty(notice)?notice:preview!=null&&preview.Error!=null?preview.Error:
             WheelNavigation?"STEERING SELECT   ACCEL CONFIRM   BRAKE BACK":"↑ ↓ SONG   ← → COLLECTION   ENTER / A SELECT   P / Y PREVIEW   ESC / B BACK";
-        Text(new Rect(28,631,1056,23),message,small,string.IsNullOrEmpty(notice)?Muted:Yellow);
+        Text(new Rect(28,631,1056,23),message,small,string.IsNullOrEmpty(notice)?Muted:White);
         if(DeleteConfirmationOpen)DrawDeleteConfirmation();
     }
     private static string DurationText(float seconds)=>seconds<=0?"—":((int)seconds/60)+":"+((int)seconds%60).ToString("00");
@@ -357,9 +351,11 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
         Fill(artwork,Panel);
         if(cover!=null)GUI.DrawTexture(artwork,cover,ScaleMode.ScaleToFit,true);
         else{
-            Fill(new Rect(850,111,216,4),Red);
-            Text(new Rect(870,157,176,76),e.id==-1?"AUTOMATIC":e.id==Idas3CustomRaceMusic.AddId?"ADD MUSIC":e.stage==9?"CUSTOM\nMUSIC":e.stage==10?"SPECIAL\nSTAGE":Idas3MenuLocalization.Format("ARCADE\nSTAGE {0}",e.stage),confirmationStyle);
-            Text(new Rect(870,288,176,24),"INITIAL D",small,Muted);
+            Theme.Border(artwork,Theme.Rule);
+            string fallback=e.id==-1?"AUTOMATIC":e.id==Idas3CustomRaceMusic.AddId?"ADD MUSIC":
+                e.stage==9?"CUSTOM\nMUSIC":e.stage==10?"SPECIAL\nSTAGE":e.stage==11?Idas3MenuLocalization.T(StageLabels[Array.IndexOf(StageIds,e.stage)]).Replace(" · ","\n"):
+                Idas3MenuLocalization.Format("ARCADE\nSTAGE {0}",e.stage);
+            Text(new Rect(870,157,176,76),fallback,confirmationStyle);
         }
         Text(new Rect(822,339,270,46),e.id<0||e.id==Idas3CustomRaceMusic.AddId?Idas3MenuLocalization.T(e.title):e.title,songStyle,translate:false);
         Text(new Rect(822,387,270,20),e.id<0||e.id==Idas3CustomRaceMusic.AddId?Idas3MenuLocalization.T(e.artist):e.artist,artistStyle,Muted,false);
@@ -377,7 +373,7 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
         if(Button(new Rect(872,494,170,34),own&&preview.Loading?"LOADING…":own&&preview.Playing?"PAUSE":"PLAY PREVIEW",own&&preview.Playing)){TogglePreview();BlurSearch();}
         if(Button(new Rect(1050,494,42,34),"›")){Navigate(1);TogglePreview();BlurSearch();}
         GUI.enabled=enabled;
-        if(preview!=null){Text(new Rect(822,540,67,22),"VOLUME",small,Muted);preview.Gain=GUI.HorizontalSlider(new Rect(893,545,137,18),preview.Gain,0,Idas3GameOptions.MaximumVolume);Text(new Rect(1040,540,52,22),Mathf.RoundToInt(preview.Gain*100)+"%",small,Muted);}
+        if(preview!=null){Text(new Rect(822,540,67,22),"VOLUME",small,Muted);preview.Gain=Theme.Slider(new Rect(893,541,137,18),preview.Gain,0,Idas3GameOptions.MaximumVolume);Text(new Rect(1040,540,52,22),Mathf.RoundToInt(preview.Gain*100)+"%",small,Muted);}
         bool custom=e.id>=1000&&e.id<2000;
         if(custom&&Button(new Rect(822,566,86,34),"DELETE")){BlurSearch();RequestDelete();}
         if(Button(new Rect(custom?918:822,566,custom?174:270,34),e.id==Idas3CustomRaceMusic.AddId?"ADD MUSIC":"USE FOR RACE",true)){BlurSearch();Activate();}
@@ -386,7 +382,7 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
     {
         Fill(new Rect(1,5,Width-2,Height-6),new Color(0,0,0,.8f));
         const float x=318,y=220,width=484,height=220;
-        Fill(new Rect(x,y,width,height),Ink);Frame(new Rect(x,y,width,height),Edge);Fill(new Rect(x,y,width,3),Red);
+        Theme.Window(new Rect(x,y,width,height));
         Text(new Rect(x+22,y+20,width-44,36),"Delete song?",confirmationStyle);
         Text(new Rect(x+22,y+69,width-44,50),deleteTitle,songStyle,Muted,false);
         bool beforeEnabled=GUI.enabled;GUI.enabled=beforeEnabled&&!Busy;
@@ -398,14 +394,14 @@ public sealed class Idas3RaceMusicMenu : MonoBehaviour
     {
         var e=entries[visible[index]];bool focus=index==selection,current=e.id==selectedId;
         var rect=new Rect(230,192+row*50,536,48);
-        Fill(rect,focus?Blue:Panel);if(focus)Fill(new Rect(rect.x,rect.y,3,rect.height),Red);
+        Theme.Control(rect,focus,plain:true);
         if(GUI.Button(new Rect(278,rect.y,440,rect.height),GUIContent.none,GUIStyle.none)){if(selection!=index)StopPreview();selection=index;BlurSearch();}
         bool enabled=GUI.enabled;GUI.enabled=enabled&&Previewable(e);
         if(Button(new Rect(238,rect.y+9,30,30),preview!=null&&preview.TrackId==e.id&&preview.Playing?"Ⅱ":"▶")){selection=index;TogglePreview();BlurSearch();}
         GUI.enabled=enabled;
-        Text(new Rect(278,rect.y+3,388,25),e.id<0||e.id==Idas3CustomRaceMusic.AddId?Idas3MenuLocalization.T(e.title):e.title,label,translate:false);
-        Text(new Rect(279,rect.y+28,342,19),e.id<0||e.id==Idas3CustomRaceMusic.AddId?Idas3MenuLocalization.T(e.artist):e.artist,small,Muted,false);
-        Text(new Rect(650,rect.y+28,74,19),current?"SELECTED":DurationText(e.duration),small,current?Yellow:Muted);
+        Text(new Rect(278,rect.y+2,434,25),e.id<0||e.id==Idas3CustomRaceMusic.AddId?Idas3MenuLocalization.T(e.title):e.title,label,translate:false);
+        Text(new Rect(279,rect.y+25,342,19),e.id<0||e.id==Idas3CustomRaceMusic.AddId?Idas3MenuLocalization.T(e.artist):e.artist,small,Muted,false);
+        Text(new Rect(650,rect.y+25,74,19),current?"SELECTED":DurationText(e.duration),small,current?White:Muted);
         if(e.id>=0&&!string.IsNullOrEmpty(e.key)&&Button(new Rect(727,rect.y+9,30,30),favorites.Contains(e.key)?"★":"☆")){if(selection!=index)StopPreview();selection=index;ToggleFavorite();BlurSearch();}
     }
 }

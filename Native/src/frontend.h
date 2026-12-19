@@ -40,7 +40,7 @@ enum class FrontendStage { Title, SaveSelect, Make, Car, Transmission, Mode, Cou
 // and 12EA64. Native input/navigation owns the remaining stage lifecycle.
 class Frontend {
 public:
-    struct AttractAudioEvent {unsigned child=0,sourceFrame=0;bool finished=false;};
+    struct AttractAudioEvent {unsigned child=0,sourceFrame=0;bool finished=false,startAccepted=false;};
     FrontendStage stage = FrontendStage::Title;
     enum class BattlePage { Closed, Card, SavedCar, Make, Model, Gearbox, Course, Route, Surface, Time, Waiting, Selected, Loading, AcceptChallengers, EnterBattle };
     struct BattleEntry {
@@ -166,6 +166,9 @@ public:
     void paintMenuMargins(std::span<std::uint32_t> target,int width,int height)const;
     void advanceMenuBackdrop(double seconds);
     unsigned attractChild()const{return attractChildId;}
+    enum class LiveAttractPhase { Inactive, Buffer, Ready };
+    LiveAttractPhase liveAttractPhase()const;
+    void finishLiveAttract();
     // Source gear/view edges, consumed once at the next original60Hz tick.
     void queueRankingInput(original::OriginalRankingPageInput input){
         if(stage==FrontendStage::Title&&attractChildId==12){
@@ -188,6 +191,7 @@ public:
     void endSelectionMusic(std::int32_t scene=4);
     void advanceBattleSelectionMusic(double seconds);
     void paintAttractPrompts(std::span<std::uint32_t>,int width,int height)const;
+    void paintLiveAttract(const std::string& name,int level,int announce);
     unsigned attractScript()const{return gasstand.state().script;}
     bool confirmationInProgress()const{return carConfirmationFrame>=0 || (stage==FrontendStage::Name&&nameState.phase588>=2) || (stage==FrontendStage::TuningCourse&&tuningCourseMenu.phase464>=2) || (stage==FrontendStage::Title&&(titleConfirmPending||attractExit.pendingFrames348));}
     bool inputReady()const{return !confirmationInProgress() &&
@@ -294,6 +298,7 @@ private:
     unsigned titleFrame=0,nextAttractScript=0;
     std::uint32_t titleFade=0;
     bool titleConfirmPending=false,titleExitBlack=false;
+    bool liveHandoff=false,liveReturnTitle=false;
     original::OriginalCarMenuTransition carTransition;
     bool carConfirmPending=false,carCancelPending=false;
     float carConfirmationPhase=0;

@@ -344,18 +344,54 @@ def recorded_disc(folder):
     return None
 
 
-def matches_conversion(receipt):
+def matches_conversion(receipt, *, require_live=True):
     if not receipt or not receipt_region(receipt) or receipt.get("version") != VERSION or "disc-player/Idas3Unity.dll" not in receipt["files"]:
         return False
-    for bank in ("v3sV00wait", "v3sV10boost", "v3sV10loadwait", "v3sS01card", "select01", "selvswait", "v3sV01challenge", "selreceive"):
+    banks = ("v3sV00wait", "v3sV10boost", "v3sV10loadwait", "v3sS01card", "select01", "selvswait", "v3sV01challenge", "selreceive")
+    for bank in banks + (("adv_replay2",) if require_live else ()):
         prefix = f"original_assets/menus/v3/{bank}"
         if any(f"{prefix}/{name}" not in receipt["files"] for name in (bank + ".idasmesh", "textures/textures.idastex")):
             return False
+    if require_live and "original_assets/attract/live_cameras.bin" not in receipt["files"]:
+        return False
     reference_path = region_recipes(receipt_region(receipt)) / "reference-checks.json"
     if not reference_path.is_file():
         return False
     reference = json.loads(reference_path.read_text())
     return all(receipt["files"].get(name) == expected for name, expected in reference.items())
+
+
+def upgrade_live_assets(target, receipt, chd, security, helpers):
+    """Extend a current extraction without regenerating tracks, cars or sound."""
+    from camera_tables import export_live_cameras
+    from disc_portable import plain
+    from extract_original_menus import export_model_menu
+    if disc_region(chd) != receipt_region(receipt):
+        raise ValueError("The selected disc does not match the installed ROM region.")
+    bank = "original_assets/menus/v3/adv_replay2"
+    cameras = "original_assets/attract/live_cameras.bin"
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".idas3-live-") as tmp:
+        work = Path(tmp)
+        with tempfile.NamedTemporaryFile(prefix="idas3-disc-", suffix=".log", dir=target.parent, delete=False) as log:
+            original = extract_original(chd, security, work, helpers, log, expand_assets=True)
+        host = original / "driveA/HOSTFS"
+        export_model_menu(host / "model/adv_replay", work / bank, "twiddled",
+                          "adv_replay2_pol.tbl", "adv_replay2_tex.tbl")
+        (work / cameras).parent.mkdir(parents=True, exist_ok=True)
+        export_live_cameras(host / "binary", work / cameras)
+        names = [cameras, *(bank + "/" + name for name in
+                 ("adv_replay2.idasmesh", "manifest.json", "textures/textures.idastex", "textures/manifest.json"))]
+        checksums = {name: digest(work / name) for name in names}
+        # Publish the receipt last. An interrupted upgrade can safely run again.
+        for name in names:
+            destination = plain(target / "data" / name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(work / name, destination)
+        updated = {**receipt, "files": {**receipt["files"], **checksums}}
+        if not matches_conversion(updated):
+            raise ValueError("Live replay assets could not be verified.")
+        save_receipt(target, updated)
+        return updated
 
 
 def windows_inventory():
@@ -648,7 +684,11 @@ def main():
         receipt_path = target / "disc-receipt.json"
         receipt = recorded_disc(target)
         if not matches_conversion(receipt):
-            sys.exit(4)  # An older extraction recipe needs the full conversion, even when its own receipt is intact.
+            if not matches_conversion(receipt, require_live=False):
+                sys.exit(4)  # Earlier extraction formats need the full conversion.
+            if not args.security or not args.chd:
+                sys.exit(3)  # Ask the launcher for the matching disc and security file.
+            receipt = upgrade_live_assets(target, receipt, args.chd, args.security, args.helpers)
         base_region = receipt_region(receipt)
         recipes = region_recipes(base_region)
         expected = json.loads((recipes / "native-recipe.json").read_text())["library"]

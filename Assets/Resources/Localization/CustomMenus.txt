@@ -354,6 +354,8 @@ Choose the language for pause, online, music and other Reimagined menus. Apply t
 COMMUNITY TIMES	オンラインランキング	社区排行榜
 VIEW LEADERBOARDS	ランキングを見る	查看排行榜
 DISCORD RICH PRESENCE	Discordにプレイ状況を表示	Discord游戏状态
+LIVE REPLAYS	ライブリプレイ	实时回放
+While queued on a built-in course, share your live run, online name and battle level on other players' attract screens.	対戦待ち中に標準コースを走ると、走行映像、オンライン名、バトルレベルが他のプレイヤーのデモ画面に表示されます。	在内置赛道排队等候对战时，其他玩家可在演示画面中看到你的实时比赛、在线昵称和对战等级。
 Community Times shares race times only. Replays stay on this computer. Turning sharing off stops new submissions; posted times remain.	コミュニティタイムは走行タイムのみを送信します。リプレイはこの端末に保存されます。共有をオフにすると新規送信は停止しますが、送信済みのタイムは残ります。	社区排行榜仅上传比赛成绩。回放保存在此电脑上。关闭分享会停止提交新成绩，已提交的成绩会保留。
 Shows your game activity in the Discord desktop app.	Discordデスクトップアプリにプレイ状況を表示します。	在Discord桌面应用中显示您的游戏状态。
 OPEN REPLAY LIBRARY	リプレイ一覧を開く	打开回放列表

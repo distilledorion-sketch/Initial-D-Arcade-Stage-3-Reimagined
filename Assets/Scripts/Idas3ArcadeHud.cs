@@ -94,15 +94,36 @@ public sealed class Idas3ArcadeHud : IDisposable
         // glow/character envelope. Compact dials retain the right-side anchor.
         return options.hudMeterLayout==1&&meter!=null&&meter.width>=meter.height*1.8f;
     }
-    internal static Rect MeterBounds(float width,float height,Idas3GameOptions.Values options,bool thirdPerson=false){
+    // Wide and compact meters share a saved offset but use different anchors.
+    // Resolve it against this view, without overwriting the other style's layout.
+    internal const float DecorationMargin=.25f;
+    internal static Vector2 FitMeterOffset(Rect anchor,float width,float height,Vector2 offset,bool decorated){
+        float Fit(float origin,float span,float screen,float value){
+            float inset=decorated?span*DecorationMargin:0;
+            float pos=origin+value*screen;
+            // Keep intentional editor placements, including effects past an edge.
+            if(pos>=-inset-.01f&&pos+span<=screen+inset+.01f)return value;
+            // A position inherited from a different meter should land fully
+            // on screen. Retain the normal inset when it was completely lost.
+            if(pos>=screen||pos+span<=0)pos=origin;
+            return (Mathf.Clamp(pos,0,Mathf.Max(0,screen-span))-origin)/screen;
+        }
+        return new Vector2(Fit(anchor.x,anchor.width,width,offset.x),Fit(anchor.y,anchor.height,height,offset.y));
+    }
+    internal Vector2 DisplayedOffset {get;private set;}
+    internal static Rect MeterBounds(float width,float height,Idas3GameOptions.Values options,bool thirdPerson=false)=>
+        MeterBounds(width,height,options,thirdPerson,out _);
+    static Rect MeterBounds(float width,float height,Idas3GameOptions.Values options,bool thirdPerson,out Vector2 offset){
         var size=Dimensions(options);float fit=Mathf.Min(width/1280f,height/720f);
         bool wide=UsesWidePlacement(options);
         float scale=Mathf.Min((wide?600f:420f)/size.x,(wide?260f:240f)/size.y)*fit*options.HudGroupScale(2);
         float h=size.y+(options.hudNameplateStyle==1?72:0);
         // Leave the stock minimap's lower-left area clear in chase views.
         float x=wide?(thirdPerson?180*fit:(width-size.x*scale)*.5f):width-(size.x*scale+20*fit);
-        return new Rect(x+options.HudOffset(2).x*width,
-            height-(h*scale+16*fit)+options.HudOffset(2).y*height,size.x*scale,h*scale);
+        var bounds=new Rect(x,height-(h*scale+16*fit),size.x*scale,h*scale);
+        offset=FitMeterOffset(bounds,width,height,options.HudOffset(2),true);
+        bounds.position+=new Vector2(offset.x*width,offset.y*height);
+        return bounds;
     }
     static Vector2 Dimensions(Idas3GameOptions.Values options)=>Idas3MeterLayoutBounds.Get(options.hudMeterStyle).size;
     static float Safe(float value,float fallback=0)=>float.IsNaN(value)||float.IsInfinity(value)?fallback:value;
@@ -195,7 +216,8 @@ public sealed class Idas3ArcadeHud : IDisposable
     }
     internal void Build(Idas3GameOptions.Values options,Telemetry data,float width,float height,float seconds,bool preview,out Rect bounds,bool thirdPerson=false,Color? tint=null){
         imported.AudioBandsOverride=AudioBandsOverride;
-        Compose(sprites,options,data,seconds,imported);DriftLampOpacity=available?LampOpacity(data):0;bounds=MeterBounds(width,height,options,thirdPerson);
+        Compose(sprites,options,data,seconds,imported);DriftLampOpacity=available?LampOpacity(data):0;bounds=MeterBounds(width,height,options,thirdPerson,out var displayedOffset);
+        DisplayedOffset=displayedOffset;
         DriftLampSpriteCount=options.hudMeterStyle>1||options.hudMeterStyle==1&&data.version>=3?imported.DriftSpriteCount:DriftLampOpacity>0?3:0;
         if(DriftLampSpriteCount==0)DriftLampOpacity=0;
         if(mesh==null){mesh=new Mesh{name="Arcade meter",hideFlags=HideFlags.DontSave};mesh.MarkDynamic();}
