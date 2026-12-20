@@ -933,8 +933,11 @@ namespace Idas3.Multiplayer
             ulong localAura = online?.AuraFor(online.LocalId) ?? 0;
             ulong remoteAura = online?.AuraFor(online.RemoteId) ?? 0;
             RequireNative(Idas3MultiplayerNative.Idas3MultiplayerSetBattlePresentation(ref localStats,ref remoteStats,localAura,remoteAura)==1);
+            // Never use a peer-supplied value, card level or streak as an assignment.
+            SetShowcaseEffects?.Invoke(online?.EffectFor(online.LocalId), online?.EffectFor(online.RemoteId));
             lastHeard=Now;operationAt=Now;status=CourseDrawText+". Loading both cars, then the showcase and countdown.";
         }
+        internal Action<string,string> SetShowcaseEffects;
         // Called on the Unity update AFTER a frame presented this race. The
         // native load alone is insufficient: imported scenery loads later in
         // LateUpdate. Do not send Loaded or choose a start time before that

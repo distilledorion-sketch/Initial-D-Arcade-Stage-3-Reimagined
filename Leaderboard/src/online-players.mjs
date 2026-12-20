@@ -5,6 +5,7 @@ const encoder=new TextEncoder();
 const decoder=new TextDecoder('utf-8',{fatal:true});
 const invalidText=/[\p{Cc}\p{Cf}\p{Cs}\p{Cn}\p{Zl}\p{Zp}<>]/u;
 const idPattern=/^[a-f0-9]{32}$/;
+const effectAssignment=/^([a-fA-F0-9]{32}):(Normal|Lightning|Explosion|Tornado|Evil|King|Wing-[ABCDET])$/;
 const pageSize=50,aliasLimit=50;
 const securityHeaders={'Cache-Control':'no-store','Content-Type':'application/json','X-Content-Type-Options':'nosniff'};
 function fail(status,error,code){throw new Response(JSON.stringify({error,code}),{status,headers:securityHeaders});}
@@ -168,6 +169,16 @@ export async function checkOnlinePlayer(env,self,data,timestamp=Math.floor(Date.
   const colors=aura[2]+aura[3];
   if(!blocked && id===aura[1])reply.aura=colors;
   if(!targetBlocked && target===aura[1])reply.targetAura=colors;
+ }
+ // The private assignment is independent of the color fallback for older clients.
+ if(typeof env.ASSIGNED_AURA_EFFECTS==='string'){
+  for(const entry of env.ASSIGNED_AURA_EFFECTS.split(',')){
+   const match=effectAssignment.exec(entry.trim());
+   if(!match)continue;
+   const owner=match[1].toLowerCase();
+   if(!blocked && id===owner)reply.auraEffect=match[2];
+   if(!targetBlocked && target===owner)reply.targetAuraEffect=match[2];
+  }
  }
  return reply;
 }

@@ -28,6 +28,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
     private string failureReport, failureReportPath, failureTitle;
     private Vector2 failureScroll;
     private Idas3SceneRenderer scene;
+    internal Idas3ShowcaseEffects Stage8Aura {get;private set;}
     private Idas3UnityUi ui;
     private Idas3UnityAudio sound;
     private Idas3MultiplayerSession multiplayer;
@@ -234,6 +235,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
             ready = true;
             var camera = GetComponent<Camera>();
             scene = gameObject.AddComponent<Idas3SceneRenderer>();
+            Stage8Aura = new Idas3ShowcaseEffects();
             scene.Initialize(camera);
             timeAttackGhost=gameObject.AddComponent<Idas3TimeAttackGhost>();
             ui = gameObject.AddComponent<Idas3UnityUi>();
@@ -244,6 +246,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
             Debug.Log("IDAS3 Unity scene ready: native simulation, Unity meshes/materials/cameras/UI and AudioSource. No external framebuffer.");
             RefreshOptionalTracks();
             multiplayer = new Idas3MultiplayerSession(Status.car,saves);
+            multiplayer.SetShowcaseEffects = Stage8Aura.Assign;
             multiplayerMenu = gameObject.AddComponent<Idas3MultiplayerMenu>();
             multiplayerMenu.InputRouter = menuInput;
             multiplayerMenu.Initialize(multiplayer);
@@ -1107,6 +1110,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
         scene.AttractPresentation = (Status.flags & 1u) != 0 && Status.frontendStage == 0;
         scene.MidnightMode = OnlineRace && multiplayer.RaceMidnightMode;
         scene.ApplyFrame();
+        Stage8Aura?.Update(scene,(uint)Status.flags);
         timeAttackGhost?.ApplyFrame();
         if (performanceDiagnostics) RendererMilliseconds = (float)((Time.realtimeSinceStartupAsDouble - began) * 1000);
         began = performanceDiagnostics ? Time.realtimeSinceStartupAsDouble : 0;
@@ -1187,5 +1191,5 @@ public sealed class Idas3SceneGame : MonoBehaviour
         }
     }
     private void OnApplicationQuit() { StopNative(); }
-    private void OnDestroy() { StopNative(); if (instance == this) instance = null; }
+    private void OnDestroy() { Stage8Aura?.Dispose(); StopNative(); if (instance == this) instance = null; }
 }

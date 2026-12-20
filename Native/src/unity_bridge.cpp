@@ -1251,6 +1251,7 @@ int IDAS3_UNITY_CALL Idas3MultiplayerSetBattlePresentation(const Idas3BattleReco
                 throw std::invalid_argument("Invalid online battle record");
         };
         validate(local);validate(remote);r.app->multiplayer.records={*local,*remote};
+        r.app->externalShowcaseMask=0;r.app->externalShowcaseSound=false;
         r.app->multiplayerAura[0].configure(local->level,local->streak,false,localAura);
         r.app->multiplayerAura[1].configure(remote->level,remote->streak,true,remoteAura);return 1;
     }catch(const std::exception& e){unityError(e.what());return 0;}
@@ -1645,6 +1646,22 @@ int IDAS3_UNITY_CALL Idas3SceneCopyHudDriverName(char* destination,int capacity)
     const auto& app=*r.app;
     const auto name=app.multiplayer.active?app.multiplayer.localName:app.vsBanner.profileDisplayName(app.frontend.battleProfile);
     const auto count=std::min(name.size(),std::size_t(capacity-1));std::memcpy(destination,name.data(),count);destination[count]=0;return int(count);
+}
+int IDAS3_UNITY_CALL Idas3SceneSetShowcaseOverride(int mask,int sound){
+    auto& r=unityRuntime();std::lock_guard lock(r.renderMutex);
+    if(!r.sceneMode||!r.app)return 0;
+    if(mask<0||mask>3)return 0;
+    r.app->externalShowcaseMask=unsigned(mask);
+    r.app->externalShowcaseSound=mask!=0&&sound!=0;
+    return 1;
+}
+int IDAS3_UNITY_CALL Idas3SceneGetShowcasePose(int side,float* values,int count){
+    auto& r=unityRuntime();std::lock_guard lock(r.renderMutex);
+    if(!r.sceneMode||!r.app||!values||count!=6||!(r.app->ornamentPresentationFlags()&1u))return 0;
+    if(side<0||side>1||(side==1&&!r.app->rivalVisible))return 0;
+    const auto& p=side?r.app->presentedRivalPose:r.app->presentedCarPose;
+    std::copy(p.begin(),p.end(),values);
+    return 1;
 }
 int IDAS3_UNITY_CALL Idas3SceneGetOrnamentTelemetry(Idas3OrnamentTelemetry* out){
     auto& r=unityRuntime();std::lock_guard lock(r.renderMutex);

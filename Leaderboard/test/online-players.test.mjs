@@ -66,6 +66,51 @@ test('only configured EOS accounts have a developer aura on either side',async()
  assert.equal((await (await post({})).json()).aura,undefined);
 });
 
+test('the server assigns effects to either race participant independently of legacy colors',async()=>{
+ env.DEVELOPER_AURA=self+':FFFFFF:FF1018';
+ env.ASSIGNED_AURA_EFFECTS=' '+self+':Wing-T, '+other+':Lightning ';
+ const owner=await (await post({username:'Driver'})).json();
+ assert.equal(owner.auraEffect,'Wing-T');assert.equal(owner.targetAuraEffect,undefined);
+ assert.equal(owner.aura,'FFFFFFFF1018');
+ const peer=await (await post({targetPlayerId:self},{sub:other})).json();
+ assert.equal(peer.auraEffect,'Lightning');assert.equal(peer.targetAuraEffect,'Wing-T');
+ assert.equal(peer.aura,undefined);assert.equal(peer.targetAura,owner.aura);
+ const observer=await (await post({targetPlayerId:other},{sub:unknown})).json();
+ assert.equal(observer.auraEffect,undefined);assert.equal(observer.targetAuraEffect,'Lightning');
+ for(const key of ['auraEffect','targetAuraEffect','ASSIGNED_AURA_EFFECTS']){
+  assert.equal((await post({[key]:'Wing-T'})).status,400);
+ }
+ delete env.ASSIGNED_AURA_EFFECTS;
+ const restored=await (await post({targetPlayerId:other})).json();
+ assert.equal(restored.auraEffect,undefined);assert.equal(restored.targetAuraEffect,undefined);
+ assert.equal(restored.aura,owner.aura);
+});
+
+test('only exact effect names and complete assignments are recognized',async()=>{
+ const id='ab'.repeat(16);
+ for(const name of ['Normal','Lightning','Explosion','Tornado','Evil','King','Wing-A','Wing-B','Wing-C','Wing-D','Wing-E','Wing-T']){
+  env.ASSIGNED_AURA_EFFECTS=id.toUpperCase()+':'+name;
+  const reply=await (await post({targetPlayerId:id})).json();
+  assert.equal(reply.targetAuraEffect,name);assert.equal(reply.auraEffect,undefined);
+ }
+ env.ASSIGNED_AURA_EFFECTS=[self.slice(1)+':Wing-T',self+'0:Wing-T','bad',...['Wing-F','Wing-t','Wing-T:King','../King','Normal/','king',''].map(x=>self+':'+x),other+':Tornado'].join(',');
+ const reply=await (await post({targetPlayerId:other})).json();
+ assert.equal(reply.auraEffect,undefined);assert.equal(reply.targetAuraEffect,'Tornado');
+});
+
+test('blocked players have no effect assignment in either response field',async()=>{
+ env.ASSIGNED_AURA_EFFECTS=self+':Wing-E,'+other+':Explosion';
+ assert.equal((await post({username:'Blocked'})).status,200);
+ const ban=await call('/api/admin/online-player',{playerId:self,blocked:true,reason:'Test effect suppression'},await login());
+ assert.equal(ban.status,200);
+ const owner=await (await post({targetPlayerId:other})).json();
+ assert.equal(owner.status,'blocked');assert.equal(owner.auraEffect,undefined);
+ assert.equal(owner.targetAuraEffect,'Explosion');
+ const peer=await (await post({targetPlayerId:self},{sub:other})).json();
+ assert.equal(peer.targetStatus,'blocked');assert.equal(peer.targetAuraEffect,undefined);
+ assert.equal(peer.auraEffect,'Explosion');
+});
+
 test('score maintenance leaves signed online admission, directory and ban enforcement active',async()=>{
  env.SCORE_SUBMISSIONS_CLOSED='true';
  db.exec("INSERT INTO settings VALUES('leaderboard_submissions_closed','true')");

@@ -260,6 +260,8 @@ struct App {
     OriginalCarBodyPosition playerBody,rivalBody,replayCameraBody;
     ImportedRoadPresentation importedRoadPresentation;
     Vec3 previousImportedActor{};
+    // Local presentation only. Keep the transform actually submitted for the car.
+    std::array<float,6> presentedCarPose{},presentedRivalPose{};
     Vec3 playerBodyWorld{},previousPlayerBodyWorld{},rivalBodyWorld{},previousRivalBodyWorld{};
     original::OriginalDrivingSession originalSession;
     NativePlatformClock platformClock;
@@ -345,6 +347,10 @@ struct App {
     std::array<original::OriginalAura,2> multiplayerAura;
     std::vector<std::uint32_t> vsPixels;
     bool vsBannerLoaded=false,vsActive=false;
+    // Local presentation only. The managed player arms this after validating
+    // the selected showcase clip. D3's original shared cue remains the fallback.
+    unsigned externalShowcaseMask=0;
+    bool externalShowcaseSound=false;
     double vsSeconds=0;
     std::uint32_t vsPhase=0,vsFrame=0,vsShot=0;
     original::OriginalStartShowcaseCamera startShowcaseCamera;
@@ -4160,7 +4166,7 @@ struct App {
         }
         if(!advanceShowcaseControls(driver()))return false;
         const auto sourceFrame=vsBanner.sourceTick();
-        if(original::originalAuraStartCue(sourceFrame,multiplayer.active&&!multiplayer.disconnected,
+        if(!externalShowcaseSound && original::originalAuraStartCue(sourceFrame,multiplayer.active&&!multiplayer.disconnected,
                 multiplayerAura[0].style().visible,multiplayerAura[1].style().visible))
             audio.playRaceCue(4,5);
         vsBanner.tick();
@@ -4751,6 +4757,7 @@ struct App {
         const float drawPitch=bodyAngles.pitch,drawRoll=bodyAngles.roll;
         const Vec3 bodyPosition=originalHandling?lerp(previousPlayerBodyWorld,playerBodyWorld,poseAlpha):drawCar.position+Vec3{0,originalCarRideHeight(unsigned(frontend.car)),0};
         const float aspect=renderer.projectionAspect>0?renderer.projectionAspect:float(renderer.width)/std::max(1,renderer.height);
+        presentedCarPose={bodyPosition.x,bodyPosition.y,bodyPosition.z,drawCar.yaw,drawPitch,drawRoll};
         bool drawPlayerBody=menu||vsActive||(replayPlaybackActive&&replayCameraMode!=1&&!liveNoseView);
         if(liveAttractPlayback&&!liveNoseView)
             playerCameraBounds.protect(camera,target,renderer.nearClip,renderer.verticalFieldOfView,aspect,
@@ -4848,7 +4855,7 @@ struct App {
         mesh.originalCar(numberPlate.model,carPresentation.profilePlateAssembly(),bodyPosition,drawCar.yaw,
             drawPitch,drawRoll,carTextureBase+std::uint32_t(originalTextures.size()),{},true);
         if(originalHandling&&!menu)for(auto i=playerRangeBegin;i<mesh.ranges.size();++i)mesh.ranges[i].carLighting=1;
-        if(showMultiplayerAura){
+        if(showMultiplayerAura && !(externalShowcaseMask&1u)){
             auto& aura=multiplayerAura[0];
             aura.update(std::uint32_t(std::fmod(multiplayer.auraSeconds*60.,4294967296.)),unsigned(frontend.car),drawCar.position,camera);
             if(aura.visible()){const auto begin=mesh.ranges.size();mesh.originalCar(aura.model(),aura.assembly(),{0,0,0},0);multiplayer.auraRanges[0]=std::uint32_t(mesh.ranges.size()-begin);}
@@ -4878,7 +4885,8 @@ struct App {
             if((authorityRace||replayPlaybackActive)&&!menu&&!validationHideDrivingEffects)
                 backfire.append(mesh,replayPlaybackActive?replayBackfireFrames[1]:remoteBackfireFrame(),original::originalPlayerAppearanceConfig(replayPlaybackActive?replayRivalProfile:multiplayer.remoteProfile),
                     body,yaw,pitch,roll,backfireTextureBase,3);
-            if(showMultiplayerAura){
+            presentedRivalPose={body.x,body.y,body.z,yaw,pitch,roll};
+            if(showMultiplayerAura && !(externalShowcaseMask&2u)){
                 auto& aura=multiplayerAura[1];
                 aura.update(std::uint32_t(std::fmod(multiplayer.auraSeconds*60.,4294967296.)),multiplayer.config.remoteCar,position,camera);
                 if(aura.visible()){const auto begin=mesh.ranges.size();mesh.originalCar(aura.model(),aura.assembly(),{0,0,0},0);multiplayer.auraRanges[1]=std::uint32_t(mesh.ranges.size()-begin);}

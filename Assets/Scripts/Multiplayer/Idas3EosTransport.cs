@@ -36,6 +36,7 @@ namespace Idas3.Multiplayer
         Idas3EosP2P pendingAdmission;
         Idas3EosSanctions sanctions;
         Idas3OnlinePlayerDirectory directory;
+        internal string EffectFor(string id) => Connected ? directory?.EffectFor(id) : null;
         internal ulong AuraFor(string id) => Connected ? directory?.AuraFor(id) ?? 0 : 0;
         Idas3EosActivity activity;
         string lobbyId, originalOwner, busy, build = "";

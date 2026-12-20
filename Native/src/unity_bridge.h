@@ -281,6 +281,9 @@ IDAS3_UNITY_EXPORT float IDAS3_UNITY_CALL Idas3SceneGetSteeringSmoothing();
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneGetWheelState(Idas3WheelState* state);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneGetFeedbackState(Idas3FeedbackState* state);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneGetHudTelemetry(Idas3HudTelemetry* state);
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneSetShowcaseOverride(int mask,int sound);
+// World metres followed by yaw, pitch and roll in radians, after interpolation.
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneGetShowcasePose(int side,float* values,int count);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneGetOrnamentTelemetry(Idas3OrnamentTelemetry* state);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneGetPresentationTiming(Idas3PresentationTiming* state);
 IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneCopyHudDriverName(char* destination,int capacity);

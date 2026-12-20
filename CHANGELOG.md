@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.95-community-replays.72 - December 20, 2026
+
+- Various bug fixes.
+
 ## 0.3.95-community-replays.71 - December 19, 2026
 
 - Fixed a startup issue that could leave the game in borderless mode after selecting exclusive fullscreen. The game now waits for focus and verifies the switch.
