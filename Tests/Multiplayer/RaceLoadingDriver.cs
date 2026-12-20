@@ -23,9 +23,11 @@ internal static partial class RaceLoadingDriver
             UnityEngine.Time.realtimeSinceStartupAsDouble=10;
             Idas3MultiplayerNative.Starts=Idas3MultiplayerNative.Releases=0;
             Session=new Idas3MultiplayerSession(8,Path.Combine(Path.GetTempPath(),"idas3-loading-fixture-unavailable"));
+            var showcase=new ShowcaseProbe(Session);
             Set(Session,"compatibility","fixture-build");Session.InitializeOnlinePresence();
             Transport=(Idas3EosTransport)Get(Session,"transport");Transport.FinishInitialization=true;Session.BeforeFrame();
             Session.QuickMatch();Transport.EstablishRoute(host);
+            Transport.AssignedEffects[host?Transport.LocalId:Transport.RemoteId]="Wing-T";
             Transport.Deliver(Packet(1,w=>{
                 w.Write("fixture-build");w.Write(!host);w.Write("Fixture peer");w.Write(8);w.Write(0u);
                 Choice(w);w.Write(0u);w.Write(0u);w.Write(1u);w.Write(0u);
@@ -33,10 +35,13 @@ internal static partial class RaceLoadingDriver
                 if(midnightCapable)w.Write((byte)1);
             }));
             Check(Session.HandshakeComplete,"Production compatibility handshake admitted the fixture peer");
+            Check(showcase.Calls==0,"The handshake alone does not start the presentation");
             Session.BeforeFrame();Session.CompleteChallengerPresentation();
             Set(Session,"localReady",true);Set(Session,"remoteReady",true);Set(Session,"bestRtt",.1);
             if(host)Session.StartRace();else Load(99);
             Check(Session.StateName=="Loading"&&Session.ErrorText==""&&Idas3MultiplayerNative.Starts==1,"Production Load path started the native race");
+            Check(showcase.Calls==1&&showcase.Local==(host?"Wing-T":null)&&showcase.Remote==(host?null:"Wing-T"),
+                "Only the assigned host receives the effect from the local and peer perspectives");
         }
         static void Choice(BinaryWriter w){w.Write(3);w.Write(false);w.Write(false);w.Write(true);}
         internal byte[] Packet(byte kind,Action<BinaryWriter> payload){

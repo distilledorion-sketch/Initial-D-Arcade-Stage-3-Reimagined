@@ -74,6 +74,15 @@ public static class Idas3CourseCatalog {
     public static readonly string[] Packs=new string[9],Slugs=new string[9];
 }
 namespace Idas3.Multiplayer {
+    // The scene normally subscribes when it creates a session. Observe the
+    // same handoff without loading Unity or invoking presentation code.
+    internal sealed class ShowcaseProbe {
+        internal int Calls;
+        internal string Local,Remote;
+        internal ShowcaseProbe(Idas3MultiplayerSession session){
+            session.SetShowcaseEffects=(local,remote)=>{++Calls;Local=local;Remote=remote;};
+        }
+    }
     internal static class Idas3EosOnlineConfig {
         internal static bool DiagnosticRun=>Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-multiplayer-p2p-check")>=0;
     }
@@ -108,6 +117,7 @@ namespace Idas3.Multiplayer {
     // The fixture never initializes cloud services or opens a Relay route.
     public sealed class Idas3EosTransport:ChatFixtureTransport,IIdas3OnlineActivityTransport {
         internal ulong AuraFor(string id)=>0;
+        internal string EffectFor(string id)=>null;
         internal void RefreshPlayerName(){}
         internal Func<string,string[],string[],bool> ApplyStatsResets {get;set;}
         public bool IsBusy=>false;

@@ -10,6 +10,8 @@ namespace Idas3.Multiplayer
     {
         public string Kind=>"Online";
         internal ulong AuraFor(string id)=>0;
+        internal readonly Dictionary<string,string> AssignedEffects=new Dictionary<string,string>();
+        internal string EffectFor(string id)=>Connected&&AssignedEffects.TryGetValue(id,out var effect)?effect:null;
         internal Func<string,string[],string[],bool> ApplyStatsResets {get;set;}
         public bool Available {get;private set;}
         public bool ServiceConnected {get;set;}=true;

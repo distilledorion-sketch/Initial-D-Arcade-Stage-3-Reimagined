@@ -32,8 +32,9 @@ internal static class OnlinePlayerDirectoryDriver {
         internal readonly Idas3OnlinePlayerDirectory Directory;
         internal Fixture(){Idas3EosPlatform.User=new ProductUserId(Self);Idas3EosPlatform.Now=100;Directory=new Idas3OnlinePlayerDirectory(Request,()=>Idas3EosPlatform.Now,()=>Identity,()=>Name);}
         Task<Idas3OnlinePlayerDirectory.Reply> Request(string self,string target,string name){var item=new Request{Self=self,Target=target,Name=name};Requests.Add(item);return item.Completion.Task;}
-        internal void Complete(int index,string own="allowed",string target="allowed",string aura=null,string targetAura=null){
-            var item=Requests[index];item.Completion.SetResult(new Idas3OnlinePlayerDirectory.Reply{version=1,playerId=item.Self,status=own,targetPlayerId=item.Target,targetStatus=item.Target==""?"":target,checkedAt=1234,aura=aura,targetAura=targetAura});Pump();
+        internal void Complete(int index,string own="allowed",string target="allowed",string aura=null,string targetAura=null,string effect=null,string targetEffect=null){
+            var item=Requests[index];item.Completion.SetResult(new Idas3OnlinePlayerDirectory.Reply{version=1,playerId=item.Self,status=own,targetPlayerId=item.Target,targetStatus=item.Target==""?"":target,checkedAt=1234,aura=aura,targetAura=targetAura,
+                auraEffect=effect,targetAuraEffect=targetEffect});Pump();
         }
         internal void Fail(int index){Requests[index].Completion.SetException(new InvalidOperationException("Service outage"));Pump();}
         internal Task Require(string target=Peer,bool local=false,bool force=false)=>Directory.RequireAllowed(target,local,force);
@@ -45,6 +46,7 @@ internal static class OnlinePlayerDirectoryDriver {
     static void Allowed(Task task,string text){Pump();Check(task.IsCompleted&&!task.IsFaulted&&!task.IsCanceled,text);}
     static void Failed<T>(Task task,string text)where T:Exception{Pump();Check(task.IsCompleted,text+" completes");try{task.GetAwaiter().GetResult();}catch(T){Check(true,text);return;}throw new Exception(text+" did not fail as expected");}
     static void CacheAndRename(){
+        EffectAssignments();
         var f=new Fixture();var task=f.Require(Self,true);var shared=f.Require(Self,true);
         Check(f.Requests.Count==1&&f.Requests[0].Self==Self&&f.Requests[0].Target==""&&f.Requests[0].Name=="Deon","Local registration uses authenticated identity and selected online username; duplicate reads share a request");
         f.Complete(0);Allowed(task,"Explicit allowed local response grants access");Allowed(shared,"Concurrent callers share the successful decision");
@@ -110,6 +112,41 @@ internal static class OnlinePlayerDirectoryDriver {
         }
         var outage=new Fixture();var combined=new Idas3EosSanctions(outage.Directory);api.Set(Peer);var decision=combined.RequireAllowed(new ProductUserId(Peer),false);api.Complete(api.Requests.Count-1,Result.Success);outage.Fail(0);Failed<InvalidOperationException>(decision,"EOS clearance cannot override unavailable directory");Check(!combined.IsClearWithin(new ProductUserId(Peer),180),"No directory success means no established-session grace");combined.Dispose();
         outage=new Fixture();combined=new Idas3EosSanctions(outage.Directory);decision=combined.RequireAllowed(new ProductUserId(Peer),false);outage.Complete(0);Check(!decision.IsCompleted&&!combined.IsClearWithin(new ProductUserId(Peer),45),"Directory alone cannot grant access while EOS remains pending");api.Complete(api.Requests.Count-1,Result.ServiceFailure);Failed<Idas3EosServiceException>(decision,"Directory clearance cannot override unavailable EOS");Check(!combined.IsClearWithin(new ProductUserId(Peer),180),"No EOS success means no established-session grace");
+    }
+    static void EffectAssignments(){
+        var f=new Fixture();var grant=f.Require();
+        Check(f.Directory.EffectFor(Peer)==null,"Pending lookup cannot grant a peer effect");
+        f.Complete(0,targetEffect:"Wing-T");Allowed(grant,"Verified peer assignment");
+        Check(f.Directory.EffectFor(Peer)=="Wing-T"&&f.Directory.EffectFor(Self)==null&&f.Directory.EffectFor(Other)==null,
+            "Only the assigned opponent receives the effect");
+        Idas3EosPlatform.Now+=50;grant=f.Require();
+        f.Complete(1,aura:"FFFFFFFF1018",effect:"King",targetEffect:"Wing-A");Allowed(grant,"Separate assignments");
+        Check(f.Directory.EffectFor(Self)=="King"&&f.Directory.EffectFor(Peer)=="Wing-A"&&f.Directory.AuraFor(Self)==0x1FFFFFFFF1018UL,
+            "Different effects and the existing palette coexist");
+        Idas3EosPlatform.Now+=50;grant=f.Require();
+        f.Complete(2);Allowed(grant,"Assignment removal");
+        Check(f.Directory.EffectFor(Self)==null&&f.Directory.EffectFor(Peer)==null,"An absent assignment revokes each cached effect");
+        Idas3EosPlatform.Now+=50;grant=f.Require(Self,true);
+        f.Complete(3,effect:"Wing-T");Allowed(grant,"Self-only assignment");
+        Check(f.Directory.EffectFor(Self)=="Wing-T"&&f.Directory.EffectFor(Peer)==null,"A self lookup grants only the signed-in driver");
+        f.Identity=Other;
+        Check(f.Directory.EffectFor(Self)==null&&f.Directory.EffectFor(Other)==null,"Switching accounts invalidates assignments");
+        f.Directory.Dispose();
+
+        f=new Fixture();grant=f.Require();
+        f.Complete(0,target:"blocked",effect:"Normal",targetEffect:"Wing-T");
+        Failed<Idas3EosRestrictedException>(grant,"The assignment cannot override a ban");
+        Check(f.Directory.EffectFor(Peer)==null&&f.Directory.EffectFor(Self)=="Normal","The blocked peer has no effect");
+        Idas3EosPlatform.Now+=Idas3EosSanctions.GraceSeconds;
+        Check(f.Directory.EffectFor(Self)==null,"Expired directory decisions no longer confer effects");
+        f.Directory.Dispose();
+
+        f=new Fixture();var older=f.Require(Self,true);var newer=f.Require();
+        f.Complete(1,effect:"Wing-T");Allowed(newer,"Latest grant");
+        f.Complete(0,effect:"King");Allowed(older,"Earlier lookup completes");
+        Check(f.Directory.EffectFor(Self)=="Wing-T","An older self response cannot replace a newer assignment");
+        f.Directory.Dispose();
+        Check(f.Directory.EffectFor(Self)==null,"Disposing the directory clears effects");
     }
     static void DeveloperAura(){
         var f=new Fixture();var grant=f.Require();f.Complete(0,targetAura:"FFFFFFFF1018");Allowed(grant,"Peer grant");

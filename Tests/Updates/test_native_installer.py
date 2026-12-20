@@ -54,8 +54,13 @@ def start_portable(game):
     launcher=proof/name
     worker=proof/'PortableWorker.exe'
     if not launcher.exists():
-        subprocess.run([csc,'/nologo','/target:winexe','/r:System.Web.Extensions.dll','/r:System.Windows.Forms.dll',
-                        '/out:'+str(launcher),root/'Tools/GameSetup/PortableLauncher.cs'],check=True)
+        # Use the shipping launcher build, including its compiled setup dependency.
+        sys.path.insert(0,str(root/'Tools/GameSetup'))
+        try:
+            from build_portable_launcher import build
+            build(launcher)
+        finally:
+            sys.path.pop(0)
         subprocess.run([csc,'/nologo','/out:'+str(worker),root/'Tests/Updates/PortableWorker.cs'],check=True)
     setup=game/'InitialDUnity_Data/GameSetup'
     (setup/'python').mkdir(parents=True)
@@ -65,7 +70,7 @@ def start_portable(game):
     copyfile(launcher,game/'InitialDUnity.exe')
     receipt=game/'InitialDUnity_Data/StreamingAssets/IDAS3/disc-receipt.json'
     receipt.parent.mkdir(parents=True,exist_ok=True);receipt.write_text('{}')
-    (setup/'Play.ps1').write_text("& (Join-Path $PSScriptRoot 'python/python.exe')\nexit $LASTEXITCODE\n")
+    # PortableSetup invokes our worker directly for the initial runtime check.
     return subprocess.Popen([str(game/name),'-idas3-test-silent'],cwd=game,creationflags=subprocess.CREATE_NO_WINDOW)
 
 def case(name,patch=False,mutate=None,damage=False,missing=False,locked=False,tamper=False,concurrent=False,restart=False,good=False,bad_hash=False,rollback_failure=False,portable=None):

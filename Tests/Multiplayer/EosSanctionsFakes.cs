@@ -9,6 +9,7 @@ namespace Idas3.Multiplayer {
     internal sealed class Idas3OnlinePlayerDirectory : IIdas3OnlineAccessPolicy {
         bool disposed;
         internal ulong AuraFor(string id)=>0;
+        internal string EffectFor(string id)=>null;
         public bool IsBlocked(string playerId)=>false;
         public bool IsClearWithin(string playerId,double age)=>!disposed;
         public Task RequireAllowed(string playerId,bool local,bool force)=>disposed?
