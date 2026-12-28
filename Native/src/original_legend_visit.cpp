@@ -47,6 +47,7 @@ void OriginalLegendVisit::advanceImpl(OriginalBattleProfile& profile,const Input
     if(!active_||state_.finished)return;
     // The dialogue's own Main runs before the owner dispatch reads its state.
     if(dialogVisible_){
+        scene_.state().viewHeld=in.viewHeld;
         if(sharedRandom)scene_.stepWithSharedRandom(profile,*sharedRandom);
         else scene_.step(profile);
     }

@@ -1,6 +1,7 @@
 #pragma once
 #include "course.h"
 #include "imported_course_catalog.h"
+#include "imported_road_surface.h"
 #include "original_battle_metrics.h"
 #include "original_driving_session.h"
 #include "original_race_path.h"
@@ -223,8 +224,8 @@ struct ImportedCourse {
         if(laps)return {centerFor(reverse),reverse};
         return {std::span(center).subspan(checkpoints[0],rules(reverse).goalIndex+1),reverse};
     }
-    void resetRules(original::OriginalRaceRules& owner,bool reverse,original::OriginalRacePoint position)const{
-        const auto t=raceTimes(reverse);owner.resetImported(centerFor(reverse),leftFor(reverse),rightFor(reverse),reverse,rules(reverse),t[0],{t[1],t[2],t[3],0,0,0},position);
+    void resetRules(original::OriginalRaceRules& owner,bool reverse,original::OriginalRacePoint position,bool battle=false)const{
+        const auto t=raceTimes(reverse);owner.resetImported(centerFor(reverse),leftFor(reverse),rightFor(reverse),reverse,rules(reverse),t[0],{t[1],t[2],t[3],0,0,0},position,battle);
     }
 };
 }

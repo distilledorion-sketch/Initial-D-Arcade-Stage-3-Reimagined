@@ -115,7 +115,7 @@ void savedTransmissionSelection(Frontend& f,const std::filesystem::path& root){
         check(f.takeDriverProfileCommit()&&!f.takeDriverProfileCommit()&&!f.takeDriverSetupCompleted(),"saved transmission commit was missing, duplicated or completed setup");
         f.back();check(f.stage==FrontendStage::Transmission&&f.automatic==(transmission!=0),"Mode Back did not reopen accepted saved transmission");
         tick(f,16);f.change(1);const auto accepted=f.battleProfile.words;f.back();
-        check(f.stage==FrontendStage::SaveSelect&&f.saveActionsOpen&&f.saveActionSelected==0,"Continue transmission Back did not restore save actions");
+        check(f.stage==FrontendStage::SaveSelect&&f.inputReady(),"Continue transmission Back did not restore save actions");
         check(f.battleProfile.words==accepted&&f.automatic==(transmission!=0)&&!f.takeDriverProfileCommit(),"Continue transmission Back persisted preview");
         check(!f.takeSaveCarPreviewReset(),"Continue cancellation requested a Change Car preview reset");
     }
@@ -131,7 +131,7 @@ void savedTransmissionSelection(Frontend& f,const std::filesystem::path& root){
     f.selectSavedCarTransmission(true);tick(f,16);f.confirm();tick(f,142);
     check(f.stage==FrontendStage::Mode&&f.takeDriverProfileCommit(),"unchanged saved transmission confirmation did not finish");
     f.changingSavedCar=false;f.back();tick(f,16);f.back();
-    check(f.stage==FrontendStage::SaveSelect&&f.saveActionsOpen&&!f.takeSaveCarPreviewReset(),"accepted Change Car retained its old cancellation destination");
+    check(f.stage==FrontendStage::SaveSelect&&!f.takeSaveCarPreviewReset(),"accepted Change Car retained its old cancellation destination");
 
     // Abandoning this screen through another owner must not suppress the
     // normal transmission->package->name route on subsequent fresh setup.

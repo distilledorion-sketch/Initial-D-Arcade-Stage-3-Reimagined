@@ -82,10 +82,27 @@ public:
     // own cue, so it takes the cue rather than assuming Result.
     void beginResultMusic(bool requestSoundSet=true){beginOriginalMusicCue(2,requestSoundSet);}
     void beginOriginalMusicCue(unsigned cue,bool requestSoundSet=true,int soundSet=1);
+    void prepareMusicCue(unsigned cue); // Loads a song without touching what is playing.
     void tickResultMusic();
     // Post-race Legend stream commands are separate from sequenced rival music.
     void applyLegendStreamCommand(const original::OriginalLegendReturnEvent&);
     void tickLegendStream();
+    // A story voice: played once, on the same owner as the Legend streams.
+    void playStory(const std::filesystem::path& file);
+    void playStoryClip(OriginalAudioClip clip);
+    void playStorySilence(); // A scene without a recording: the music before it ends all the same.
+    void stopStory(){if(legendStreamStats.stream==storyStream)stopLegendStream();}
+    // The race song from its first note, when the same race begins again.
+    void restartRaceMusic();
+    // Something said during a story race, over the music and the engine.
+    void loadStoryLines(const std::vector<std::filesystem::path>& files);
+    void playStoryLine(int clip){storyLine_=clip;storyLineFrame_=0;}
+    void stopStoryLine(){storyLine_=-1;}
+    // The passenger meter's sound: runs round and round while it rises.
+    void loadStoryAlarm(const std::filesystem::path& file);
+    void storyAlarm(bool on){storyAlarmOn_=on;}
+    bool storyLinePlaying()const{return storyLine_>=0;}
+    double storySeconds()const{return legendStreamOwner&&legendStreamStats.stream==storyStream&&music.sampleRate&&musicFrame+1<double(music.frames())?musicFrame/music.sampleRate:-1.;}
     struct LegendStreamStatistics {int stream=-1;unsigned volume=127;bool playing=false;double frame=0;std::uint64_t starts=0,stops=0;};
     LegendStreamStatistics legendStreamStatistics()const{auto out=legendStreamStats;out.frame=musicFrame;return out;}
 
@@ -140,11 +157,15 @@ public:
     OriginalOneShotStatistics oneShotStatistics()const{return nativeOneShots?nativeOneShots->statistics():OriginalOneShotStatistics{};}
     std::string musicName()const;
     int musicTrack=0;
+    // The story drives the car to its start behind the loading picture: no sound from there.
+    bool hushed=false;
     // Next-race host music, already decoded before selection. The running
     // race owns its own music buffer, so an idle lobby never changes it.
     std::shared_ptr<const OriginalAudioClip> customRaceMusic;
     bool enabled=true;
 private:
+    std::vector<OriginalAudioClip> storyLines_;std::vector<float> storyLineGains_;int storyLine_=-1;double storyLineFrame_=0;
+    OriginalAudioClip storyAlarm_;bool storyAlarmOn_=false;double storyAlarmFrame_=0;float storyAlarmGain_=0;
     AudioPeakLimiter outputLimiter_;
     bool challengerActive_=false;
     std::unique_ptr<OriginalOneShotPlayback> challengerCue_;
@@ -175,6 +196,7 @@ private:
     AttractStatistics attractStats;
     LegendStreamStatistics legendStreamStats;
     original::OriginalStreamFade legendStreamFade;
+    static constexpr int storyStream=1000;
     bool legendStreamOwner=false;
     void stopLegendStream();
     std::unique_ptr<OriginalOneShotPlayback> nativeOneShots;

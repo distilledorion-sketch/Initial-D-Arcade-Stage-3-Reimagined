@@ -22,7 +22,7 @@ public:
         bool canContinue=true;
     };
     // skip is the start button the dialogue advertises on screen.
-    struct Input { bool confirm=false,previous=false,next=false,skip=false; };
+    struct Input { bool confirm=false,previous=false,next=false,skip=false,viewHeld=false; };
 
     static bool available(const std::filesystem::path& root){
         return OriginalRivalDialogScene::available(root);

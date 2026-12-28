@@ -5,6 +5,7 @@
 #include "car_wheel_pose.h"
 #include "original_car_material_rebuild.h"
 #include "original_car_render_frame.h"
+#include "shared_rims.h"
 #include <optional>
 
 namespace idas3 {
@@ -13,6 +14,10 @@ public:
     static CarPresentation load(const std::filesystem::path& root,unsigned carId,std::size_t chunkCount,unsigned factoryColor=0);
     static CarPresentation loadRival(const std::filesystem::path& root,unsigned carId,unsigned enemyId,std::size_t chunkCount);
     static CarPresentation loadPlayerProfile(const std::filesystem::path& root,const original::OriginalBattleProfile&,unsigned materialVariant=0);
+    // The driver's car dressed as one of the arcade's own rivals (story mode).
+    static CarPresentation loadPlayerAsRival(const std::filesystem::path& root,const original::OriginalBattleProfile&,unsigned enemyId,std::uint32_t parts=0,bool sticker=true);
+    // A factory car with these parts (the low 25 bits of the arcade's appearance word).
+    static CarPresentation loadPlayerWithParts(const std::filesystem::path& root,const original::OriginalBattleProfile&,std::uint32_t parts);
     // Build a private display from explicit part setters without granting those
     // parts to a saved driver (for example the tuning-package showroom).
     static CarPresentation loadConfiguredAppearance(const std::filesystem::path& root,const original::OriginalBattleProfile&,original::OriginalCarAppearanceConfig,
@@ -40,10 +45,21 @@ public:
     // Race-only first authored environment layer. Menu owners retain their
     // explicitly selected layer masks and resource bindings.
     void raceReflections(bool enabled){profileInput_.overlayLayers=enabled?1u:0u;}
+    // 026824: the first picture of semantic80 is the one the program repaints.
+    std::optional<std::uint32_t> raceReflectionTexture(const NativeModel& model)const{
+        const auto chunk=profileContext_.semanticChunks[80];
+        if(chunk<0||std::size_t(chunk)>=model.chunks.size()||model.chunks[std::size_t(chunk)].batches.empty())return std::nullopt;
+        const auto texture=model.chunks[std::size_t(chunk)].batches.front().material[9];
+        return texture==0xffffffffu?std::nullopt:std::optional<std::uint32_t>(texture);
+    }
     std::array<Vec3,4> wheelOrigins()const;
     // Source028940 mount points for original effects. Unlike host collision
     // probes these retain authored Y and exclude cosmetic wheel offsets.
     std::array<std::array<float,3>,4> originalEffectOrigins()const;
+    // 029EE0: the glow of hot brake discs, one byte per wheel in the order of
+    // the published actor. Call after pose().
+    void appendDiscGlow(class Mesh& mesh,const NativeModel& model,const CarWheelPose& wheels,std::uint32_t glow,
+        Vec3 body,float yaw,float pitch,float roll,std::uint32_t textureBase);
     std::size_t materialPatchCount()const{return materials_.size();}
 private:
     static CarPresentation loadAppearance(const std::filesystem::path& root,const std::filesystem::path& base,unsigned carId,std::size_t chunkCount);
@@ -66,6 +82,7 @@ private:
     std::vector<std::uint32_t> illuminatedChunks_;
     std::optional<original::OriginalCarMaterialRebuild> profileMaterials_;
     std::optional<unsigned> profileEnvironmentTexture_;
+    original::SharedPartModels sharedParts_;unsigned sharedPartTexture_=0;
     original::OriginalCarAssemblyInput profileInput_;
     original::OriginalCarParts profileParts_;
     original::OriginalCarRenderContext profileContext_;

@@ -1,5 +1,69 @@
 # Changelog
 
+## 1.00 (1.0.0) - December 27, 2026
+
+Version 1.00 adds a 31-mission Story mode, a garage, Four Passes, arcade effects that were missing, and much faster drawing. Your saves, settings, replays, music and installed maps carry over.
+
+The updater and the file names show this version as **1.0.0**.
+
+### Before you update
+
+- **Leaderboard:** only 1.00 can post new Time Attack times. Every time already posted stays, and Season 2 continues. Older versions can still view the board. Times that an older version has not sent yet are dropped when you update, so let it finish sending first.
+- **Online:** both drivers need 1.00.
+- **First start:** the game reads your Arcade Stage 3 disc image in the `rom` folder once more. A window shows each step and about how long is left.
+
+### New
+
+**Story mode**
+- Play 31 missions based on Initial D Special Stage, with its scenes and Japanese voices, English subtitles and menus, and its own race display.
+- Missions include the cup of water, battles in the rain, the taped-hand race and races over several runs. In the last race, the rival follows your difficulty setting.
+- Story mode needs your own disc image of **Initial D Special Stage** for PlayStation 2. The game asks for it once. To add it later, put the image (.chd, .iso or .bin) in the `rom` folder and start the game. Making the files takes a few minutes and about 5 GB of free space, and about 0.6 GB stays.
+- The same disc also gives you four roads: Enna, Momiji, and Special Stage's Myogi and Usui. Maps you already have are kept, and these four no longer need a separate download.
+- The English text is an unofficial translation.
+- Without that disc, Story mode is hidden and everything else works.
+
+**Garage**
+- Open it from Select Game Mode to change cars, add or delete a car, repaint, choose AT or MT, tune, and buy exterior parts with your points. As in the arcade, exterior parts open up after a car's first tune ups.
+- Any car can wear any other car's rims. Many cars can also fit spoilers from other cars.
+- Stickers can be taken off and put back for free.
+
+**Four Passes**
+- Drive four roads in a row against the clock. Choose Advanced (Myogi, Usui, Akagi, Akina) or Expert (Irohazaka, Happogahara, Shomaru, Tsuchisaka). It is in Time Attack's course row, after the arcade roads.
+- Your five best totals are kept for each run. They are saved on your PC, not on the online leaderboard.
+
+**Replays** can now be opened from Select Game Mode.
+
+### Closer to the arcade
+
+- Cars reflect the course, by day and at night. In the rain they do not, as in the arcade.
+- Added glowing brake discs, the orange tunnel light on Tsuchisaka, and the white flash from headlights before night races.
+- Rain, spray, snow, falling leaves and skid marks now follow the arcade's own rules. Car shadows have the shape of the car.
+- Notes in the menu music slide as they should.
+- Tyre smoke and snow no longer disappear at wide field-of-view settings.
+
+### Speed
+
+- The game now draws most of each race itself instead of leaving it to Unity. On our fast test PC, Akina went from about 300 to over 1,200 fps at 2560x1080 with 8x anti-aliasing. Your results will differ.
+- Fixed several short stutters, including at the start of a race.
+- Gunsai and Odawara are still the heaviest tracks, because of their trees.
+
+### Fixes
+
+- Headlights light walls, rails, signs and trees on the added tracks, and no longer cut off at guardrails or flicker close to the car.
+- Fixed flickering trees on Irohazaka, square blocks in leaves and bushes, and a thin line above Irohazaka's ridge.
+- Car shadows no longer sink into the road.
+
+### Setup
+
+- Setup has a proper window with steps, a progress bar and the time left. All questions come at the start.
+- A first install is much faster, because the songs are made side by side.
+
+### How to get it
+
+- **Already playing .68 to .72:** choose **Update** in the game. From .72 it is a 14 MB download.
+- **New players:** download `Initial-D-Setup-1.0.0.zip`, extract it and open the installer. You need your own Arcade Stage 3 disc image and its security file. No disc images are included.
+- **Hakone, Sadamine, Tsubaki, Gunsai and Odawara** are still separate, optional downloads.
+
 ## 0.3.95-community-replays.72 - December 20, 2026
 
 - Various bug fixes.

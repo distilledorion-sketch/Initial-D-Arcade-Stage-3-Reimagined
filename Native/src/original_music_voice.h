@@ -80,6 +80,7 @@ public:
     OriginalIcsMixFrame renderFrame();
     unsigned activeVoices()const;
     bool active(std::uint64_t noteId)const;
+    unsigned slotIndex(std::uint64_t noteId)const; // 64 when it no longer sounds
     bool releasing(std::uint64_t noteId)const;
     unsigned peakVoices()const{return peak_;}
     std::uint64_t startedVoices()const{return starts_;}

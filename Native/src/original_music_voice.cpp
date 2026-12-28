@@ -189,6 +189,9 @@ unsigned OriginalMusicVoicePool::activeVoices()const{
 bool OriginalMusicVoicePool::active(std::uint64_t id)const{
     return std::any_of(slots_.begin(),slots_.end(),[&](const auto& slot){return slot.noteId==id&&slot.voice.active();});
 }
+unsigned OriginalMusicVoicePool::slotIndex(std::uint64_t id)const{
+    return unsigned(std::find_if(slots_.begin(),slots_.end(),[&](const auto& slot){return slot.noteId==id&&slot.voice.active();})-slots_.begin());
+}
 bool OriginalMusicVoicePool::releasing(std::uint64_t id)const{
     return std::any_of(slots_.begin(),slots_.end(),[&](const auto& slot){return slot.noteId==id&&slot.voice.active()&&(slot.sourceFlags0&0x20);});
 }

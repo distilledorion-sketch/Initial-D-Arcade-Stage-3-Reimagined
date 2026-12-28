@@ -276,7 +276,7 @@ test('viewer download preserves metadata and every pose without installation ide
  assert.equal((await call('/api/admin/replay?id='+crypto.randomUUID()+'&format=package',null,auth)).status,404);
 });
 test('upload build policy accepts only the exact ROM-required release',()=>{
- assert.equal(REQUIRED_CLIENT_BUILD,'0.3.95-community-replays.56');
+ assert.equal(REQUIRED_CLIENT_BUILD,'0.3.95-community-replays.73');for(const old of ['0.3.95-community-replays.56','0.3.95-community-replays.72','1.0.0'])assert.equal(supportedBuild(old),false);
  assert.equal(supportedBuild(REQUIRED_CLIENT_BUILD),true);
  for(const build of ['0.3.95-community-replays.1','0.3.95-community-replays.28','0.3.95-community-replays.29','0.3.95-community-replays.30','0.3.95-community-replays.31','0.3.95-community-replays.32','0.3.95-community-replays.35','0.3.95-community-replays.36','0.3.95-community-replays.37','0.3.95-community-replays.38','0.3.95-community-replays.39','0.3.95-community-replays.40','0.3.95-community-replays.41','0.3.95-community-replays.42','0.3.95-community-replays.43','0.3.95-community-replays.44','0.3.95-community-replays.45','0.3.95-community-replays.46','0.3.95-community-replays.47','0.3.95-community-replays.48','0.3.95-community-replays.49','0.3.95-community-replays.50','0.3.95-community-replays.51','0.3.95-community-replays.52','0.3.95-community-replays.53','0.3.95-community-replays.54','0.3.95-community-replays.55','0.3.95-community-replays.57','0.3.95-community-replays.440','0.3.96-community-replays.36','0.4.0','1.0.0','0.3.95','0.3.95-community-replays.044','0.3.95-Community-replays.44','0.3.95-community-replays.44-extra','0.3.95-community-replays.44 ','replay-smoke','',null,33])assert.equal(supportedBuild(build),false,String(build));
  for(const required of ['',null,'invalid','0.3.95-community-replays.*'])assert.equal(supportedBuild(required,required),false);
@@ -1002,7 +1002,7 @@ test('website and admin omit replay downloads and exports',()=>{
 const season2Sql=readFileSync(new URL('../migrations/0015_season_2_55.sql',import.meta.url),'utf8');
 function season2Cutover(){
  db.exec('BEGIN');
- try{db.exec(season2Sql);db.exec(readFileSync(new URL('../migrations/0016_submission_build_56.sql',import.meta.url),'utf8'));db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
+ try{db.exec(season2Sql);db.exec(readFileSync(new URL('../migrations/0016_submission_build_56.sql',import.meta.url),'utf8'));db.exec(readFileSync(new URL('../migrations/0019_submission_build_73.sql',import.meta.url),'utf8'));db.exec('COMMIT');}catch(error){db.exec('ROLLBACK');throw error;}
  env.LEADERBOARD_SEASON='2';
 }
 const openSeason2=()=>db.exec("UPDATE settings SET value='false' WHERE key='leaderboard_submissions_closed'");
@@ -1200,13 +1200,35 @@ test('release .56 advances only the required build and preserves existing Season
  const devices=db.prepare('SELECT * FROM devices ORDER BY id').all();
  const settings=db.prepare("SELECT * FROM settings WHERE key<>'leaderboard_required_build' ORDER BY key").all();
  const sql=readFileSync(new URL('../migrations/0016_submission_build_56.sql',import.meta.url),'utf8');
- db.exec(sql);env.REQUIRED_CLIENT_BUILD=REQUIRED_CLIENT_BUILD;
+ db.exec(sql);env.REQUIRED_CLIENT_BUILD='0.3.95-community-replays.56';
  assert.deepEqual(db.prepare('SELECT * FROM runs_storage ORDER BY id').all(),scores);
  assert.deepEqual(db.prepare('SELECT * FROM devices ORDER BY id').all(),devices);
  assert.deepEqual(db.prepare("SELECT * FROM settings WHERE key<>'leaderboard_required_build' ORDER BY key").all(),settings);
- assert.equal(db.prepare("SELECT value FROM settings WHERE key='leaderboard_required_build'").get().value,REQUIRED_CLIENT_BUILD);
+ assert.equal(db.prepare("SELECT value FROM settings WHERE key='leaderboard_required_build'").get().value,'0.3.95-community-replays.56');
  assert.equal((await submitTime(run({epoch:3,build:'0.3.95-community-replays.55'}))).status,409);
- assert.equal((await submitTime(run({epoch:3,condition:1}))).status,200);
+ assert.equal((await submitTime(run({epoch:3,condition:1,build:'0.3.95-community-replays.56'}))).status,200);
  const after=db.prepare('SELECT * FROM runs_storage ORDER BY id').all();db.exec(sql);
  assert.deepEqual(db.prepare('SELECT * FROM runs_storage ORDER BY id').all(),after);
+});
+
+test('release 1.00 locks out .56, accepts only its own build on every course and keeps every posted time',async()=>{
+ const old='0.3.95-community-replays.56',now='0.3.95-community-replays.73',required=()=>db.prepare("SELECT value FROM settings WHERE key='leaderboard_required_build'").get().value;
+ const all=()=>['runs_storage','devices'].map(t=>db.prepare(`SELECT * FROM ${t} ORDER BY id`).all());
+ for(const name of ['0010_idzero_handling_reset','0011_odawara_handling_reset_47'])db.exec(readFileSync(new URL(`../migrations/${name}.sql`,import.meta.url),'utf8'));
+ await season1Times();db.exec(season2Sql);openSeason2();db.exec(readFileSync(new URL('../migrations/0016_submission_build_56.sql',import.meta.url),'utf8'));assert.equal(required(),old);
+ env.REQUIRED_CLIENT_BUILD=old;assert.equal((await submitTime(run({epoch:3,build:old}))).status,200);
+ const before=all(),settings=db.prepare("SELECT * FROM settings WHERE key<>'leaderboard_required_build' ORDER BY key").all();
+ // Between the two steps nobody can post, and nothing is lost.
+ env.REQUIRED_CLIENT_BUILD=now;
+ for(const build of [old,now])assert.equal((await submitTime(run({epoch:3,condition:1,build}))).status,409);
+ db.exec(readFileSync(new URL('../migrations/0019_submission_build_73.sql',import.meta.url),'utf8'));assert.equal(required(),now);assert.deepEqual(all(),before);
+ assert.deepEqual(db.prepare("SELECT * FROM settings WHERE key<>'leaderboard_required_build' ORDER BY key").all(),settings);
+ for(const build of [old,'0.3.95-community-replays.72','0.3.95-community-replays.74','1.0.0']){
+  const r=await submitTime(run({epoch:3,condition:1,build}));assert.equal(r.status,409);const e=await r.json();
+  assert.equal(e.requiredBuild,now);assert.equal(e.permanent,true);assert.match(e.error,/Only version 1\.00 /);
+ }
+ for(let condition=0;condition<COURSES.length*2;condition++)assert.equal((await submitTime(run({epoch:3,condition,weather:condition>>1===8?1:0,night:condition>>1===8?1:0,car:condition%35,build:now}))).status,200,'condition '+condition);
+ const rows=db.prepare('SELECT build,count(*) n FROM runs_storage WHERE epoch=3 GROUP BY build ORDER BY build').all().map(r=>[r.build,r.n]);
+ assert.deepEqual(rows,[[old,1],[now,COURSES.length*2]]);
+ db.exec(readFileSync(new URL('../migrations/0019_submission_build_73.sql',import.meta.url),'utf8'));assert.equal(required(),now);
 });

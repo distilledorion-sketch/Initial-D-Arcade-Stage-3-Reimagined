@@ -34,6 +34,12 @@ struct OriginalCourseLightingPacket {
     unsigned count{};
     std::array<std::array<std::uint32_t,8>,16> lights{};
 };
+// 1A7480, the dark Tsuchisaka's course+80: its first authored parallel light
+// starts black and turns orange while all four wheels are on tunnel road.
+struct OriginalTunnelLight {
+    float before{},value{};
+    void update(OriginalCourseLighting&,const std::array<std::uint8_t,4>& surfaces,bool night);
+};
 // Same original course/time/weather selection as fog; no direction remapping.
 // This returns constructor/reset state. Course-specific positional updates
 // and enabling/disabling must be applied before submitting an animated scene.

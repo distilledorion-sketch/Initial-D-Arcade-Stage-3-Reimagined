@@ -37,6 +37,9 @@ public:
     // rename commits deletion; failed cleanup cannot expose a partial save.
     // Linked entries are refused and invalid slots return false.
     bool erase(unsigned slot);
+    // Takes one car out of a save. Its files are moved to deleted_cars inside
+    // the same save, never erased, so a mistake can be undone by hand.
+    bool removeCar(unsigned slot, unsigned car);
     // Records what a finished driver setup chose, leaving play time alone.
     bool adopt(unsigned slot, const original::OriginalBattleProfile& profile);
     // Adds elapsed play time and refreshes the last-played date.

@@ -159,6 +159,8 @@ OriginalInitializationResult OriginalDrivingSession::reset(const std::filesystem
     next->selection=selection;
     const auto control=selection.rival?selection.rival->control:selection.physics.progressEnabled0C9015E4?-2:-1;
     next->selection.physics.progressEnabled0C9015E4=control==-2?1u:0u;
+    // The host's own pace, limit and close racing belong to one race (Story mode); the next starts as the arcade does.
+    next->rivalInputs.hostSpeedLimit=0;next->rivalInputs.hostPace=1;next->rivalInputs.hostClose=false;
     next->rivalInputs.aiDifficulty=selection.rival?std::min(selection.rival->aiDifficulty,2u):0u;
     if(selection.rival){
         next->selection.physics.vehicleMode0C9015E0=selection.rival->enemyId0C9015E0;
@@ -177,7 +179,7 @@ OriginalInitializationResult OriginalDrivingSession::reset(const std::filesystem
     next->collision=OriginalCollisionData::load(dataRoot/originalCollisionFile(selection.physics.conditionCode,selection.collisionVariant));
     next->parameters=next->data.parameters(effective,next->path,importedRoad?importedRoad->speedCondition:std::nullopt);
     if(importedRoad){
-        if(selection.rival||importedRoad->path.points.size()<21||importedRoad->path.points.size()>16000||
+        if((selection.rival&&(!importedRoad->rivalPath||importedRoad->rivalPath->hostSpeeds.empty()))||importedRoad->path.points.size()<21||importedRoad->path.points.size()>16000||
             importedRoad->path.inclusiveLastIndex+1!=importedRoad->path.points.size()||importedRoad->collision.triangles.empty()||
             !std::isfinite(importedRoad->accelerationScale)||importedRoad->accelerationScale<=0.f)
             throw std::invalid_argument("Invalid imported solo road");
@@ -214,6 +216,8 @@ OriginalInitializationResult OriginalDrivingSession::reset(const std::filesystem
         next->rivalInputs.level0C9015D0=initialized.level0C9015D0;
         next->selection.physics.vehicleMode0C9015E0=initialized.enemyId0C9015E0;
         next->parameters.road.mode0C9015E0=initialized.enemyId0C9015E0;
+        if(importedRoad){next->rivalPath=*importedRoad->rivalPath;next->rivalPath.condition=selection.physics.conditionCode;} // The player keeps the road's own path.
+        else{
         next->rivalPath=next->rivalData.loadPath(root/"data/original_rival",selection.physics.conditionCode,initialized.alternatePath);
         //901728 is shared: profile26's alternate must also become the
         // player's nearest-path search. Both original bounds tables agree.
@@ -221,6 +225,7 @@ OriginalInitializationResult OriginalDrivingSession::reset(const std::filesystem
             throw std::runtime_error("Original player/rival shared path bounds disagree");
         next->path.points.assign(next->rivalPath.points.begin(),next->rivalPath.points.begin()+next->path.inclusiveLastIndex+1);
         next->parameters.road.path0C901728=next->path.points;
+        }
     }
     // Original solo setup retains the profile's opponent gate. Separate host
     // policies may override surfaces after setup without changing steering,
@@ -354,6 +359,14 @@ void OriginalDrivingSession::feedbackActorHeadlights(bool secondary,bool enabled
     auto& actor=secondary?s.secondaryActor:s.actor;
     actor.setu(0x50,originalActorLightFeedback(actor.u(0x50),enabled));
 }
+void OriginalDrivingSession::setRivalPace(float share){state().rivalInputs.hostPace=share;}
+void OriginalDrivingSession::keepRivalClose(bool on){state().rivalInputs.hostClose=on;}
+void OriginalDrivingSession::setWetRoad(bool wet){state().vehicle.drive.setu(0x434,wet?1u:0u);}
+void OriginalDrivingSession::limitEngine(float rpm){
+    auto& p=state().parameters;if(p.transmission.workingBase<=rpm)return;
+    p.profile.words[0]=std::bit_cast<std::uint32_t>(std::min(p.profile.atByteOffset(0),rpm*.985f/p.transmission.workingBase));
+}
+void OriginalDrivingSession::limitRivalSpeed(float kmh){state().rivalInputs.hostSpeedLimit=kmh;}
 std::uint8_t OriginalDrivingSession::raceAutomaticBrakeByte() const{return state().automaticBrake0C2F4DE0;}
 bool OriginalDrivingSession::stoppedForRace() const{return (state().actor.u(0x50)&0x4000u)!=0;}
 std::uint32_t OriginalDrivingSession::platformFrame() const{return state().frame;}

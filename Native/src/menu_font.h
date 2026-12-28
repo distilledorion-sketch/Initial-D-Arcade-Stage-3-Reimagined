@@ -12,6 +12,7 @@ namespace idas3 {
 void setCustomMenuLanguage(int language);
 int customMenuLanguage();
 std::string_view customMenuText(std::string_view english);
+std::string_view customMenuText(std::string_view english,int language);
 // A plain variable-width bitmap face for native menu screens, baked by
 // tools/make_menu_font.py. The recovered cabinet alphabet is a display face
 // with no lowercase and no punctuation to speak of, which does not suit a list

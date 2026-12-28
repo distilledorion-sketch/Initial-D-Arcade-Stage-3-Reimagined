@@ -54,9 +54,9 @@ void prepareSaveChangeMenuFixture(App& app,unsigned scene){
         app.validationMode=false;app.menu=true;app.paused=false;
         app.fullTuneActive=app.fullTuneSelecting=false;
         auto& f=app.frontend;f.stage=FrontendStage::SaveSelect;f.saveSelected=0;f.automatic=true;
-        f.saveActionsEnabled=true;f.saveActionsOpen=false;f.saveActionSelected=0;
+        f.saveDeleteEnabled=true;
         f.saveDeleteOpen=f.saveDeleteFailed=false;f.saveDeleteSelected=0;f.saveDeleteRequested=-1;
-        f.changingSavedCar=f.savedDriverSelected=false;f.saveFileChosen=f.saveCarChangeRequested=false;
+        f.changingSavedCar=f.savedDriverSelected=false;f.saveFileChosen=false;
         app.saveFilesShown=false;app.browsedSaveSlot=-2;app.browsingSaveFiles=false;
         app.menuTexturesLoaded=false;app.input={};
     };
@@ -214,7 +214,7 @@ void prepareSaveChangeMenuFixture(App& app,unsigned scene){
         saveChangeFixture.fullTuneLevin=levin;
         saveChangeFixture.fullTuneCandidate=2;
         saveChangeCheck(app.profiles.load(2).origin==LocalDriverProfiles::Origin::Fresh,"Full Tune regression needs an unused second car");
-        app.openSaveFile(0,true);
+        app.openSaveFile(0);app.frontend.changingSavedCar=true;
         app.frontend.car=2;app.frontend.make=App::originalCarMake(2);app.loadedProfileCar=-1;
         app.loadSelectedProfile();app.frontend.stage=FrontendStage::Transmission;
         saveChangeCheck(app.finishSavedCarSelection(),"Change Car failed to create the independent stock car");

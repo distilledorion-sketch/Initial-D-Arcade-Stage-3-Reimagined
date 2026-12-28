@@ -1,4 +1,5 @@
 #include "car_presentation.h"
+#include "renderer.h"
 #include "car_catalog.h"
 #include "original_rival_reflection_config.h"
 #include "original_car_color_catalog.h"
@@ -43,6 +44,19 @@ CarPresentation CarPresentation::loadRival(const std::filesystem::path& root,uns
 CarPresentation CarPresentation::loadPlayerProfile(const std::filesystem::path& root,const original::OriginalBattleProfile& profile,unsigned materialVariant){
     return loadConfiguredAppearance(root,profile,original::originalPlayerAppearanceConfig(profile,materialVariant));
 }
+CarPresentation CarPresentation::loadPlayerWithParts(const std::filesystem::path& root,const original::OriginalBattleProfile& profile,std::uint32_t parts){
+    auto appearance=original::originalPlayerAppearanceConfig(profile);appearance.word=(appearance.word&~0x1ffffffu)|parts;appearance.sharedRim=appearance.sharedSpoiler=0;
+    return loadConfiguredAppearance(root,profile,appearance);
+}
+CarPresentation CarPresentation::loadPlayerAsRival(const std::filesystem::path& root,const original::OriginalBattleProfile& profile,unsigned enemyId,std::uint32_t parts,bool sticker){
+    if(enemyId>=originalRivalAppearances.size()||originalRivalAppearances[enemyId].car!=profile.u(16))throw std::runtime_error("Original rival appearance car/preset mismatch");
+    original::OriginalCarAppearanceConfig appearance(profile.u(16));appearance.word=originalRivalReflectionConfigs.at(enemyId);if(parts)appearance.word=(appearance.word&~0x1ffffffu)|parts;appearance.paintDirty=true; // Without it the body keeps the bare white of the model.
+    auto out=loadConfiguredAppearance(root,profile,appearance);
+    // The door lettering belongs to the enemy, not to any part (029100).
+    out.profileInput_.visibility=original::originalCarVisibility(appearance,sticker?int(enemyId):-1);
+    out.profileContext_.digits=originalRivalAppearances[enemyId].digits;
+    out.pose({});out.resetHeadlights();return out;
+}
 CarPresentation CarPresentation::loadConfiguredAppearance(const std::filesystem::path& root,const original::OriginalBattleProfile& profile,original::OriginalCarAppearanceConfig appearance,
         unsigned overlayLayers,std::optional<unsigned> environmentTexture){
     if(appearance.car!=profile.u(16))throw std::invalid_argument("Configured appearance and driver car differ");
@@ -66,6 +80,11 @@ CarPresentation CarPresentation::loadConfiguredAppearance(const std::filesystem:
     out.profileParts_=original::OriginalCarParts::load(base/"assembly_parts.bin");
     out.profileContext_.semanticChunks=out.profileMaterials_->semanticChunks();
     out.profileContext_.carChunkCount=out.profileMaterials_->chunks().size();
+    if(original::sharedParts(appearance)){ // Drawn in place of the standard ones, from chunks behind the car's own.
+        out.sharedParts_=original::SharedPartModels::load(root,out.profileInput_.appearance,profile.u(32));
+        out.sharedPartTexture_=unsigned(NativeTextureBank::count(root/"data/original_assets/cars"/std::string(originalCarFolders.at(car))/"textures/textures.idastex"));
+        out.sharedParts_.place(out.profileContext_.semanticChunks,out.profileContext_.carChunkCount);
+    }
     out.profileContext_.digits=OriginalNumberPlate::playerDigits(profile);
     out.trig_=original::OriginalFscaTable::load(root/"data/original_physics/fsca_table.bin");
     out.pose({});out.resetHeadlights();return out;
@@ -163,6 +182,7 @@ CarPresentation CarPresentation::loadAppearance(const std::filesystem::path& roo
 void CarPresentation::applyMaterials(NativeModel& model)const{
     if(profileMaterials_){
         model=profileMaterials_->apply(model);
+        sharedParts_.append(model,profileInput_.appearance.car,profileMaterials_->semanticChunks(),sharedPartTexture_);
         if(profileEnvironmentTexture_){
             const auto& slots=profileMaterials_->semanticChunks();const auto environmentChunk=slots.at(140);
             if(environmentChunk<0)throw std::runtime_error("Configured car environment material missing");
@@ -273,5 +293,25 @@ const NativeAssembly& CarPresentation::pose(const CarWheelPose& wheels,bool ligh
         }
     }
     return posedAssembly_;
+}
+void CarPresentation::appendDiscGlow(Mesh& mesh,const NativeModel& model,const CarWheelPose& wheels,std::uint32_t glow,
+        Vec3 body,float yaw,float pitch,float roll,std::uint32_t textureBase){
+    const int chunk=profileContext_.semanticChunks[65];
+    if(!glow||chunk<0||std::size_t(chunk)>=model.chunks.size())return;
+    auto input=profileInput_;
+    input.steering=wheels.steeringRadians;input.suspension=wheels.suspensionY;input.spin=wheels.rotationRadians;
+    for(unsigned i=0;i<4;++i)input.wheelBlur[i]=float((glow>>(i*8))&255u)/255.f;
+    const auto frame=original::originalCarRenderFrame(original::originalCarAssemblyPose(input,profileParts_),profileContext_,trig_);
+    NativeModel disc;NativeAssembly place;
+    for(const auto& item:frame.items){
+        if(!item.isGeometry()||item.bank!=original::OriginalCarRenderBank::wheelBlur)continue;
+        auto& instance=place.instances.emplace_back();instance.chunk=std::uint32_t(disc.chunks.size());
+        for(unsigned row=0;row<4;++row)for(unsigned col=0;col<4;++col)instance.transform[row*4+col]=item.matrix.elements[col*4+row];
+        auto& part=disc.chunks.emplace_back(model.chunks[std::size_t(chunk)]);
+        // 025F60 copies the part, then lets the diffuse colour's alpha fade it.
+        for(auto& batch:part.batches){batch.material[3]=(batch.material[3]&0x00ffffffu)|(item.materialDiffuse&0xff000000u);
+            batch.ich[2]|=0x00100000u|192u;}
+    }
+    if(!place.instances.empty())mesh.originalCar(disc,place,body,yaw,pitch,roll,textureBase,{},true);
 }
 }

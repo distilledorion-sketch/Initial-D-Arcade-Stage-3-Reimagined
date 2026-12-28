@@ -1,8 +1,11 @@
 #include "local_save_slots.h"
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -180,6 +183,40 @@ bool LocalSaveSlots::erase(unsigned slot) {
     if (staging.parent_path() == root && plainSaveTree(staging))
         std::filesystem::remove_all(staging, ec);
     return true;
+}
+
+bool LocalSaveSlots::removeCar(unsigned slot, unsigned car) {
+    if (slot >= count || car >= 35 || directory_.empty() || !slots_[slot].used || slots_[slot].car == car) return false;
+    const auto profiles = profileDirectory(slot);
+    if (!plainSaveTree(profiles)) return false;
+    const auto prefix = std::string("car_") + (car < 10 ? "0" : "") + std::to_string(car) + ".";
+    const auto profile = prefix + "profile";
+    std::error_code ec;
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(profiles, ec))
+        if (entry.is_regular_file() && entry.path().filename().string().starts_with(prefix)) files.push_back(entry.path());
+    if (ec || files.empty()) return false;
+    // Setup markers go first and the profile last. A stop part way leaves a
+    // car that asks for its setup again, with its parts still in place.
+    std::sort(files.begin(), files.end(), [&](const auto& a, const auto& b) {
+        const auto rank = [&](const std::filesystem::path& p) {
+            const auto name = p.filename().string();
+            return name == profile ? 2 : name.starts_with(profile) ? 1 : 0;
+        };
+        return std::pair{rank(a), a} < std::pair{rank(b), b};
+    });
+    const auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
+    const auto kept = path(slot).parent_path() / "deleted_cars" / (prefix + std::to_string(stamp));
+    std::filesystem::create_directories(kept, ec);
+    if (ec) return false;
+    std::size_t moved = 0;
+    for (; moved < files.size(); ++moved) {
+        std::filesystem::rename(files[moved], kept / files[moved].filename(), ec);
+        if (ec) break;
+    }
+    if (moved == files.size()) return true;
+    while (moved--) std::filesystem::rename(kept / files[moved].filename(), files[moved], ec);
+    return false;
 }
 
 bool LocalSaveSlots::adopt(unsigned slot, const original::OriginalBattleProfile& profile) {

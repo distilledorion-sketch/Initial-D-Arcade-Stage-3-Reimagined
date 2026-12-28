@@ -44,6 +44,11 @@ class Renderer;class Mesh;struct OverlayPass;struct OriginalShowroomLighting;str
 class UnitySceneCapture {
 public:
     void loadTextures(const NativeTextureBank&,bool append);
+    // Repaint one loaded picture in place, without a new texture generation.
+    bool updateTexture(std::uint32_t index,std::span<const std::uint32_t> argb);
+    std::uint32_t movingTexture()const{return movingTexture_;}
+    std::uint64_t movingRevision()const{return movingRevision_;}
+    const std::uint32_t* movingPixels()const{return movingTexture_<images_.size()?images_[movingTexture_].argb.data():nullptr;}
     void capture(const Renderer&,const Mesh&,Vec3 eye,Vec3 target,bool night,bool wet,const uint32_t* overlay,bool behind,
         const OriginalShowroomLighting*,const OriginalRearViewFrame*,std::span<const OverlayPass>);
     const Idas3SceneFrame& frame()const{return frame_;}
@@ -54,6 +59,7 @@ private:
     std::vector<Idas3SceneRange> ranges_;
     std::vector<std::uint64_t> geometryIds_;
     std::vector<NativeImage> images_;
+    std::uint32_t movingTexture_=0xffffffffu;std::uint64_t movingRevision_=0;
     std::vector<Idas3SceneTexture> textures_;
     std::vector<Idas3SceneOverlay> overlays_;
     std::array<float,184> frameConstants_{};

@@ -1,6 +1,8 @@
 #include "original_rival_dialog_scene.h"
 #include "original_matrix.h"
 #include "unity_ui_capture.h"
+#include <array>
+#include <cmath>
 #include <vector>
 #include <algorithm>
 #include <fstream>
@@ -156,6 +158,30 @@ void OriginalRivalDialogScene::paint(std::span<std::uint32_t> target,int width,i
     bool paintedSpeech=false;
     std::vector<const OriginalRivalDialogDraw*> ordered;
     ordered.reserve(all.size());
+    // 0FB0C0 puts the weather between the pictures and the text. Part 1 is a
+    // one-pixel flake drawn at 4, 5 or 10 times its size, part 4 a rain streak.
+    // The streak's random angle never reaches the original's picture routine.
+    bool paintedWeather=false;
+    const auto paintWeather=[&]{
+        if(paintedWeather)return;
+        paintedWeather=true;
+        const auto& weather=state_.particles;
+        const auto part=[&](unsigned chunk,float x,float y,float size){
+            if(chunk>=scene_.model.chunks.size())return;
+            SpritePlacement placement;
+            placement.scale=100.f*fit*size;placement.invertY=true;placement.authoredHeight=0;
+            placement.offsetX=left+fit*(320.f+100.f*x);placement.offsetY=top+fit*(240.f-100.f*y);
+            compositeOriginalMenuChunk(target,width,height,scene_.textures,scene_.model.chunks[chunk],placement);
+        };
+        const auto onPicture=[](float x,float y,float reach){return std::abs(x)<3.2f-reach&&std::abs(y)<2.4f-reach;};
+        constexpr std::array<float,7> flakeSizes{4,5,10,4,10,5,4};
+        if(weather.showSnow)for(unsigned i=0;i<weather.drawnSnow.size();++i){
+            const auto& flake=weather.drawnSnow[i];
+            if(onPicture(flake.x,flake.y,.05f))part(1,flake.x,flake.y,flakeSizes[i%flakeSizes.size()]);
+        }
+        else if(weather.showSpectators)for(const auto& streak:weather.spectators)
+            if(onPicture(streak.x,streak.y,0.f))part(4,streak.x,streak.y,1.f);
+    };
     for(const auto pass:{OriginalRivalDialogBank::Background,OriginalRivalDialogBank::Portrait,
         OriginalRivalDialogBank::Scene,OriginalRivalDialogBank::Alphabet,
         OriginalRivalDialogBank::Namekana})
@@ -164,6 +190,7 @@ void OriginalRivalDialogScene::paint(std::span<std::uint32_t> target,int width,i
         const auto& draw=*entry;
         const bool glyph=draw.bank==OriginalRivalDialogBank::Alphabet
             ||draw.bank==OriginalRivalDialogBank::Namekana;
+        if(draw.bank!=OriginalRivalDialogBank::Background&&draw.bank!=OriginalRivalDialogBank::Portrait)paintWeather();
         if(glyph){
             if(state_.text.vertical&&!paintedSpeech&&state_.phase==1){
                 SpritePlacement panel;panel.scale=fit;panel.offsetX=left;panel.offsetY=top;

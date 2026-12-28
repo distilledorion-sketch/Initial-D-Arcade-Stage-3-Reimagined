@@ -1,0 +1,1287 @@
+{
+"Reading the Arcade Stage 3 disc": {
+"total": 286.1,
+"marks": [
+[
+"chdman extractcd",
+0.7,
+"Copying the disc image",
+0
+],
+[
+"idas#_game_file_setup --bin",
+7.0,
+"Unpacking the arcade's files",
+0
+],
+[
+"Made the reflections and car shadows.",
+19.6,
+"Reflections and car shadows are ready",
+1
+],
+[
+"python export_original_physics_data",
+19.7,
+"How the cars drive",
+1
+],
+[
+"python export_original_fsca_table",
+20.2,
+"How the cars drive",
+1
+],
+[
+"python export_original_rival_data",
+20.5,
+"How the cars drive",
+1
+],
+[
+"python export_original_tuning",
+20.9,
+"How the cars drive",
+1
+],
+[
+"python import_courses",
+21.3,
+"Courses",
+1
+],
+[
+"python import_original_audio",
+21.6,
+"Sounds",
+1
+],
+[
+"python import_original_audio_dsp",
+22.0,
+"Sounds",
+1
+],
+[
+"python import_original_selection_music",
+22.5,
+"Sounds",
+1
+],
+[
+"python import_original_engine_audio",
+22.9,
+"Sounds",
+1
+],
+[
+"python import_original_menu_audio",
+23.4,
+"Sounds",
+1
+],
+[
+"python import_original_race_audio",
+23.8,
+"Sounds",
+1
+],
+[
+"capture_original_rival_dialog_data idas#_main_#C#",
+24.2,
+"The rivals and what they say",
+1
+],
+[
+"python extract_original_hud",
+24.2,
+"Menus and pictures",
+1
+],
+[
+"python export_original_rival_dialog",
+24.4,
+"The rivals and what they say",
+1
+],
+[
+"python extract_original_results",
+25.6,
+"Menus and pictures",
+1
+],
+[
+"python export_original_navigation",
+26.6,
+"Courses",
+1
+],
+[
+"python extract_original_ending",
+28.2,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_loading",
+29.7,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_saved_data",
+46.4,
+"Menus and pictures",
+1
+],
+[
+"Generated music: ITSUKI",
+46.7,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: KENJI#",
+48.9,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: ATSUO#",
+51.5,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python extract_original_water_cup",
+51.8,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_battle_portraits",
+52.5,
+"Menus and pictures",
+1
+],
+[
+"Generated music: KENTA",
+53.9,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python extract_original_battle_names",
+54.5,
+"Menus and pictures",
+1
+],
+[
+"Generated music: SUETSUGI",
+55.1,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: KEISUKE",
+55.2,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: IKETANI",
+55.3,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python extract_original_menus",
+55.6,
+"Menus and pictures",
+1
+],
+[
+"Generated music: NAKAZATO",
+55.8,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: RESULT",
+56.6,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python extract_original_menus",
+60.9,
+"Menus and pictures",
+1
+],
+[
+"Generated music: DEBU",
+63.1,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: SHINGO",
+64.7,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python extract_original_menus",
+71.2,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_session_exit",
+72.0,
+"Menus and pictures",
+1
+],
+[
+"Generated music: MAKO",
+73.0,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python extract_original_cars",
+73.5,
+"Cars",
+1
+],
+[
+"python extract_course_roster",
+73.5,
+"Courses",
+1
+],
+[
+"Generated music: SUDOU",
+74.0,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: TYPE",
+82.7,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: RYOSUKE",
+84.6,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: SAKAI",
+84.6,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: DAIKI",
+85.0,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: SEIJI",
+85.8,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: TACHI",
+87.4,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: MIKI",
+88.1,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: TAKUMI#",
+91.6,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: KAI",
+97.0,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: NOBUHIKO",
+98.1,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: WATARU",
+106.3,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: SELECT",
+110.9,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: BUNTA",
+112.4,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: SAKAMOTO",
+119.8,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: LANEVO#",
+122.4,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python import_original_number_plate",
+122.7,
+"Cars",
+1
+],
+[
+"python export_original_car_appearances",
+123.1,
+"Cars",
+1
+],
+[
+"Generated music: KEISUKE#",
+123.2,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: KYOKO#",
+123.8,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: AFTER_W",
+124.1,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: LANEVO#",
+124.7,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python export_original_car_materials",
+125.5,
+"Cars",
+1
+],
+[
+"Generated music: AFTER_L",
+126.8,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: AFTER_W#",
+129.1,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python export_course_selections",
+130.3,
+"Courses",
+1
+],
+[
+"Generated music: WIN#",
+134.1,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated music: TAKUMI#",
+145.9,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"python export_original_car_colors",
+147.2,
+"Cars",
+1
+],
+[
+"python export_original_course_crows",
+152.3,
+"Courses",
+1
+],
+[
+"Generated course foliage: k_ez",
+153.1,
+"Courses",
+1
+],
+[
+"Generated course foliage: s_nm",
+153.4,
+"Courses",
+1
+],
+[
+"Generated course foliage: h_hd",
+154.5,
+"Courses",
+1
+],
+[
+"Generated course foliage: k_df",
+155.3,
+"Courses",
+1
+],
+[
+"Generated course foliage: s_vh",
+155.7,
+"Courses",
+1
+],
+[
+"Generated course foliage: s_uh",
+157.0,
+"Courses",
+1
+],
+[
+"Generated course foliage: n_sy",
+157.9,
+"Courses",
+1
+],
+[
+"Generated music: LOSE#",
+158.3,
+"Working out the arcade's music: song {0} of {1}",
+1
+],
+[
+"Generated course foliage: k_tu",
+158.7,
+"Courses",
+1
+],
+[
+"Generated course foliage: k_df#",
+159.8,
+"Courses",
+1
+],
+[
+"python export_car_geometry_v#",
+184.0,
+"Cars",
+1
+],
+[
+"python export_car_assembly_parts",
+196.8,
+"Cars",
+1
+],
+[
+"python export_car_material_layout",
+197.0,
+"Cars",
+1
+],
+[
+"python import_original_name_entry",
+197.5,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_start_names",
+197.9,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_gasstand",
+199.0,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_conquer",
+199.8,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_ranking_attract",
+202.6,
+"Menus and pictures",
+1
+],
+[
+"python export_original_attract_cards",
+203.4,
+"Menus and pictures",
+1
+],
+[
+"python export_original_name_entry_presentation",
+205.2,
+"Menus and pictures",
+1
+],
+[
+"python export_original_tuning_ui",
+206.7,
+"How the cars drive",
+1
+],
+[
+"python extract_original_driving_effects",
+207.5,
+"Cars",
+1
+],
+[
+"python extract_original_headlight_glare",
+207.8,
+"Cars",
+1
+],
+[
+"python extract_original_environment_effects",
+208.3,
+"Courses",
+1
+],
+[
+"python Import-OriginalAura",
+208.7,
+"Menus and pictures",
+1
+],
+[
+"python Import-ChallengerAssets",
+209.2,
+"Menus and pictures",
+1
+],
+[
+"python Import-ChallengerGeometry",
+209.6,
+"Menus and pictures",
+1
+],
+[
+"python export_original_lamp_trails",
+209.9,
+"Cars",
+1
+],
+[
+"python export_original_smoke_grids",
+210.4,
+"Cars",
+1
+],
+[
+"python export_driving_effect_runtime",
+210.6,
+"Cars",
+1
+],
+[
+"python extract_original_driving_effects",
+211.0,
+"Cars",
+1
+],
+[
+"python export_original_headlights",
+211.4,
+"Cars",
+1
+],
+[
+"python export_original_tuning_preview",
+215.9,
+"How the cars drive",
+1
+],
+[
+"python export_original_tuning_course_presentation",
+216.5,
+"How the cars drive",
+1
+],
+[
+"python extract_original_hud",
+217.5,
+"Menus and pictures",
+1
+],
+[
+"python extract_original_showroom_details",
+217.9,
+"Cars",
+1
+],
+[
+"python export_original_course_lamps",
+218.4,
+"Courses",
+1
+],
+[
+"python export_car_presentation",
+224.9,
+"Cars",
+1
+],
+[
+"reference_original_tuning_course_packages idas#_main_#C#",
+225.6,
+"How the cars drive",
+1
+],
+[
+"reference_original_tuning_course_pulse idas#_main_#C#",
+225.7,
+"How the cars drive",
+1
+],
+[
+"python export_original_headlight_projection",
+225.9,
+"Cars",
+1
+],
+[
+"python extract_original_time_attack_visit",
+226.4,
+"Menus and pictures",
+1
+],
+[
+"python export_original_time_attack_analysis",
+227.6,
+"Menus and pictures",
+1
+],
+[
+"python export_original_bunta_dialog",
+228.1,
+"Menus and pictures",
+1
+],
+[
+"python export_original_demo",
+229.5,
+"Menus and pictures",
+1
+],
+[
+"python export_original_demo_overlays",
+230.1,
+"Menus and pictures",
+1
+],
+[
+"capture_original_demo_camera idas#_main_#C#",
+231.1,
+"Courses",
+1
+],
+[
+"capture_original_demo_course idas#_main_#C#",
+231.7,
+"Courses",
+1
+],
+[
+"python export_original_demo_course",
+232.0,
+"Courses",
+1
+],
+[
+"capture_original_ranking_records idas#_main_#C#",
+234.3,
+"Menus and pictures",
+1
+],
+[
+"Checking every file",
+252.2,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+252.2,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+253.7,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+255.2,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+256.7,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+258.2,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+259.7,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+261.2,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+262.7,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+264.2,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+265.7,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+267.1,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+268.6,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+270.1,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+271.6,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+273.1,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+274.6,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+276.1,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+277.6,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+279.1,
+"Checking every file: part {0} of {1}",
+1
+],
+[
+"Checked # of # files",
+280.6,
+"Checking every file: part {0} of {1}",
+1
+]
+]
+},
+"Finishing and saving disk space": {
+"total": 3.6,
+"marks": [
+[
+"Reducing disk use for # game files. This can take a few minutes.",
+1.0,
+"Making the files take less room on your drive",
+0
+]
+]
+},
+"Making reflections and car shadows": {
+"total": 21.2,
+"marks": [
+[
+"chdman extractcd",
+0.6,
+"Copying the disc image",
+0
+],
+[
+"idas#_game_file_setup --bin",
+7.2,
+"Unpacking the arcade's files",
+0
+],
+[
+"Made the reflections and car shadows.",
+21.2,
+"Reflections and car shadows are ready",
+0
+]
+]
+},
+"Making Story mode and its roads": {
+"total": 105.9,
+"marks": [
+[
+"Checking the disc image...",
+0.8,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Opening the disc image...",
+2.0,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+7.1,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+9.1,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+12.7,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+15.2,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+20.4,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+23.9,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+29.0,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+33.1,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+38.3,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+42.4,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+45.9,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+49.5,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+51.0,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+52.5,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+56.6,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+59.1,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+62.7,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+64.7,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Read # percent of the disc image",
+67.8,
+"Reading the Special Stage disc: part {0} of {1}",
+0
+],
+[
+"Making the roads...",
+69.6,
+"Making the roads",
+0
+],
+[
+"Added the road ENNA",
+74.7,
+"Roads: {0} of {1}",
+0
+],
+[
+"Added the road MYOGI_SPECIAL",
+74.9,
+"Roads: {0} of {1}",
+0
+],
+[
+"Added the road USUI_SPECIAL",
+76.7,
+"Roads: {0} of {1}",
+0
+],
+[
+"Added the road MOMIJI",
+76.7,
+"Roads: {0} of {1}",
+0
+],
+[
+"Making the story's scenes...",
+76.7,
+"Making the story's scenes",
+0
+],
+[
+"Mission # of #",
+77.6,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+78.0,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+78.8,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+79.1,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+80.0,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+80.1,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+80.7,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+80.9,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+82.1,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+82.6,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+82.9,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+83.5,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+83.8,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+84.0,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+84.2,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+85.3,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+85.8,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+86.0,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+86.1,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+87.3,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+87.7,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+88.1,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+88.2,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+88.9,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+89.7,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+89.7,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+90.2,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+90.3,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+91.1,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+91.8,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Mission # of #",
+93.5,
+"Story mode: mission {0} of {1}",
+0
+],
+[
+"Story mode is ready.",
+105.8,
+"Menus and pictures",
+0
+]
+]
+},
+"Reading the Arcade Stage 3 disc for the update": {
+"total": 21.2,
+"marks": [
+[
+"chdman extractcd",
+0.6,
+"Copying the disc image",
+0
+],
+[
+"idas#_game_file_setup --bin",
+7.2,
+"Unpacking the arcade's files",
+0
+],
+[
+"Made the reflections and car shadows.",
+21.2,
+"Reflections and car shadows are ready",
+0
+]
+]
+}
+}

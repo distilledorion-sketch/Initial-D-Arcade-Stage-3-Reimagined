@@ -892,7 +892,7 @@ public sealed partial class Idas3ModeFlowSmoke : MonoBehaviour {
         yield return Until(()=>host.Ready,600,"Game initialization");
         if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-replay-performance-check")>=0){
             yield return Frames(3);frozen=true;
-            Check(Idas3CommunityTimes.SubmissionBuild(Application.version),"Player version must match the Time Attack submission policy");
+            Check(Idas3CommunityTimes.SubmissionBuild(Idas3CommunityTimes.ClientBuild),"Player version must match the Time Attack submission policy");
             Check(Idas3SceneModeFlowFixture(-8)==1,"Online/Legend capture keeps exact opponent telemetry");
             var library=host.GetComponent<Idas3ReplayLibrary>();
             yield return Until(()=>Idas3ReplayLibrary.Files(library.Folder).Length==1,600,"Background local save");
@@ -1039,7 +1039,7 @@ public sealed partial class Idas3ModeFlowSmoke : MonoBehaviour {
             Check(Idas3CommunityTimes.Uploadable(fresh)&&!Idas3CommunityTimes.Uploadable(old)&&!Idas3CommunityTimes.Uploadable(imported),"Only current-build non-imported times are uploadable");
             foreach(string build in new[]{"0.3.93-replay-detail.1","0.3.94-player-replays.4","0.3.95-community-replays.0","0.3.95-other.99","invalid",null})Check(!Idas3CommunityTimes.SupportedBuild(build),"Older/unknown build rejected: "+build);
             foreach(string build in new[]{Application.version,"0.3.95-community-replays.2","0.3.95-community-replays.10","0.3.95","0.3.96","0.4.0"})Check(Idas3CommunityTimes.SupportedBuild(build),"Current/newer build accepted: "+build);
-            Check(Application.version==Idas3CommunityTimes.RequiredSubmissionBuild&&Idas3CommunityTimes.SubmissionBuild(Application.version),"Current player exactly matches the upload release");
+            Check(Idas3CommunityTimes.ClientBuild==Idas3CommunityTimes.RequiredSubmissionBuild&&Idas3CommunityTimes.SubmissionBuild(Idas3CommunityTimes.ClientBuild),"Current player exactly matches the upload release");
             foreach(string build in new[]{"0.3.95-community-replays.1","0.3.95-community-replays.36","0.3.95-community-replays.37","0.3.95-community-replays.38","0.3.95-community-replays.39","0.3.95-community-replays.40","0.3.95-community-replays.41","0.3.95-community-replays.42","0.3.95-community-replays.43","0.3.95-community-replays.44","0.3.95-community-replays.45","0.3.95-community-replays.46","0.3.95-community-replays.47","0.3.95-community-replays.48","0.3.95-community-replays.49","0.3.95-community-replays.50","0.3.95-community-replays.51","0.3.95-community-replays.53","0.3.96","0.4.0","0.3.95-community-replays.050","0.3.95-community-replays.50 ",null}){
                 var wrongBuild=JsonUtility.FromJson<Idas3CommunityTimes.Run>(JsonUtility.ToJson(fresh));wrongBuild.build=build;
                 Check(!Idas3CommunityTimes.SubmissionBuild(build)&&!Idas3CommunityTimes.Uploadable(wrongBuild),"Only exact build can submit: "+build);

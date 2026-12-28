@@ -20,6 +20,9 @@ public:
         original::OriginalRainGlareDraw draw;
     };
     struct DrawCounts {unsigned streaks=0,splashes=0,mist=0,glare=0;};
+    // How far a picture lies behind the last 60 Hz update: a fraction of the
+    // next one, and how far each car has been drawn on since.
+    struct Drift {unsigned stride=1;float updates=0;std::array<Vec3,2> cars{};};
     NativeTextureBank textures;
     void load(const std::filesystem::path& root){
         const auto directory=root/"data/original_assets/weather/rain";
@@ -68,6 +71,14 @@ public:
         //zero and stays zero; ordinary race rain uses a different owner mode.
         owner_.reset({cars[0],cars[1]},1);
     }
+    // The live race's owner: streaks lean with the car's own movement (mode0).
+    // Start from the present place, so the first update sees no jump.
+    void beginRace(const std::array<Car,2>& cars,unsigned night){
+        begin(cars,night);
+        owner_.preserveStreakMotion=0;
+        for(unsigned i=0;i<2;++i)if(cars[i].available)owner_.previousActorPosition[i]=cars[i].actorPosition;
+        for(unsigned axis=0;axis<3;++axis)owner_.previousVisualPosition[axis]=cars[0].world.elements[12+axis];
+    }
     void advance(const original::OriginalMatrix& view,std::uint16_t fov,
             const std::array<Car,2>& cars,const original::OriginalCollisionData& collision,unsigned& random){
         if(!active_)return;
@@ -92,39 +103,43 @@ public:
         });
         ++updates_;
     }
-    DrawCounts append(Mesh& mesh,unsigned textureBase,const original::OriginalFscaTable& table)const{
+    DrawCounts append(Mesh& mesh,unsigned textureBase,const original::OriginalFscaTable& table)const{return append(mesh,textureBase,table,{});}
+    DrawCounts append(Mesh& mesh,unsigned textureBase,const original::OriginalFscaTable& table,const Drift& drift)const{
         DrawCounts counts;if(!active_||!updates_)return counts;
         const auto& fields=owner_.fields;
         NativeAssembly assembly;assembly.instances.resize(1);
-        for(unsigned i=0;i<fields.streaks.size();++i)if(fields.visibleStreaks[i]){
+        for(unsigned i=0;i<fields.streaks.size();++i)if(i%drift.stride==0&&fields.visibleStreaks[i]){
             //Texture6 is16x64; source TSP U/V size fields are1/3.
             mesh.beginRange(textureBase+6,original::rainTspWithoutSize|11u,original::rainPcw,
                 original::rainIsp,0x6aa,true,true,0,false,std::nullopt,false,1);
             const auto quad=fields.streakQuad(i,night_);
             for(unsigned index:{0u,1u,2u,2u,1u,3u}){const auto& v=quad[index];
-                mesh.vertices.push_back({{v.position[0],v.position[1],v.position[2]},
+                mesh.vertices.push_back({{v.position[0],v.position[1]-.8f*drift.updates,v.position[2]},
                     {0,1,0},{1,1,1,float(v.argb>>24)/255.f},v.u,v.v});++mesh.ranges.back().count;}
             ++counts.streaks;
         }
-        for(unsigned i=0;i<fields.splashes.size();++i)if(fields.visibleSplashes[i]){
+        for(unsigned i=0;i<fields.splashes.size();++i)if(i%drift.stride==0&&fields.visibleSplashes[i]){
             appendChunk(mesh,assembly,4,original::originalRainSplashViewMatrix(view_,fields.splashes[i].position,table),textureBase);
             ++counts.splashes;
         }
-        for(const auto& mist:fields.drawnWheelMist)if(mist.active==1){
-            appendChunk(mesh,assembly,6,original::originalRainWheelMistViewMatrix(view_,mist),textureBase);++counts.mist;
+        // A thinner field keeps the spray of every wheel.
+        for(unsigned i=0;i<fields.drawnWheelMist.size();++i)if(const auto& mist=fields.drawnWheelMist[i];(i/2)%drift.stride==0&&mist.active==1){
+            appendChunk(mesh,assembly,6,original::originalRainWheelMistViewMatrix(view_,mist),textureBase,std::nullopt,
+                Vec3{mist.velocityX,.02f,mist.velocityZ}*drift.updates);++counts.mist;
         }
-        for(const auto& lamp:glare_){appendChunk(mesh,assembly,lamp.chunk,lamp.draw.viewMatrix,textureBase,lamp.draw.alpha);++counts.glare;}
+        for(const auto& lamp:glare_){appendChunk(mesh,assembly,lamp.chunk,lamp.draw.viewMatrix,textureBase,lamp.draw.alpha,drift.cars[lamp.car]);++counts.glare;}
         return counts;
     }
 private:
     void appendChunk(Mesh& mesh,NativeAssembly& assembly,unsigned chunk,const original::OriginalMatrix& matrix,
-            unsigned textureBase,std::optional<unsigned> alpha=std::nullopt)const{
+            unsigned textureBase,std::optional<unsigned> alpha=std::nullopt,Vec3 moved={})const{
         original::OriginalMatrix world;
         for(unsigned column=0;column<4;++column){const auto i=column*4;
             const auto v=original::transformOriginalVector(viewInverse_,
                 {matrix.elements[i],matrix.elements[i+1],matrix.elements[i+2],matrix.elements[i+3]});
             for(unsigned row=0;row<4;++row)world.elements[i+row]=v[row];
         }
+        world.elements[12]+=moved.x;world.elements[13]+=moved.y;world.elements[14]+=moved.z;
         auto& instance=assembly.instances[0];instance.chunk=chunk;
         for(unsigned row=0;row<4;++row)for(unsigned column=0;column<4;++column)
             instance.transform[row*4+column]=world.elements[column*4+row];

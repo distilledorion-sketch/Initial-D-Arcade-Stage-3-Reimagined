@@ -1,5 +1,6 @@
 """Build a private Reimagined asset cache from the owner's GDS-0033 disc set."""
 import argparse
+import concurrent.futures
 import gzip
 import hashlib
 import json
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 import disc_extras
 
@@ -76,7 +78,7 @@ def read_pic(source, scratch, region="gds-0033"):
     return pic
 
 def run(command, log):
-    print(f"  {Path(command[0]).stem} {Path(command[1]).stem if len(command)>1 else ''}", flush=True)
+    print(f"  {Path(command[0]).stem} {Path(command[1]).stem if len(command)>1 else ''}\n", end="", flush=True)
     log.flush()
     start = log.tell()
     result = subprocess.run(list(map(str, command)), stdout=log, stderr=subprocess.STDOUT)
@@ -90,9 +92,42 @@ def run(command, log):
             reason = reader.read().decode("utf-8", errors="replace").strip()
         raise ValueError(f"{label} stopped (exit code {result.returncode}).\n{reason}")
 
+def side_by_side(log, folder, *jobs):
+    """Run jobs that do not use each other's files at the same time, each with a log of its own that joins the main one."""
+    stopped = threading.Event()
+    def work(job):
+        with tempfile.NamedTemporaryFile(prefix="part-", suffix=".log", dir=folder, delete=False) as own:
+            try:
+                job(own, stopped)
+            except BaseException:
+                stopped.set()
+                raise
+            finally:
+                parts.append(own.name)
+    parts = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        running = [pool.submit(work, job) for job in jobs]
+    try:
+        for part in parts:
+            with open(part, "rb") as own:
+                shutil.copyfileobj(own, log)
+        log.flush()
+    finally:
+        for part in parts:
+            Path(part).unlink(missing_ok=True)
+    for result in running:
+        result.result()
+
+
 def inventory(data):
-    return {file.relative_to(data).as_posix(): digest(file)
-            for file in sorted(data.rglob("*")) if file.is_file()}
+    files = [file for file in sorted(data.rglob("*")) if file.is_file()]
+    found = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for count, (file, checksum) in enumerate(zip(files, pool.map(digest, files))):
+            if count % (len(files) // 20 + 1) == 0:
+                print(f"Checked {count} of {len(files)} files", flush=True)
+            found[file.relative_to(data).as_posix()] = checksum
+    return found
 
 
 def save_receipt(target, receipt):
@@ -132,6 +167,42 @@ def generate(game, project, converters, helpers, log, previous_data=None):
         convert(name, "--hostfs", host, "--project", project)
     for name in ("import_original_engine_audio", "import_original_menu_audio", "import_original_race_audio"):
         convert(name, "--hostfs", host, "--image", image, "--project", project)
+    from disc_audio import generate as generate_audio
+    def songs(own, stopped):
+        reference = None
+        if previous_data is not None:
+            region = "gds-0032c" if layout == JAPANESE else "gds-0033"
+            reference = json.loads((region_recipes(region) / "reference-checks.json").read_text())
+        generate_audio(game, project, converters, previous=previous_data, reference=reference, stopped=stopped,
+                       effects=False)
+
+    def dialogue(own, stopped):
+        run([helpers / "capture_original_rival_dialog_data.exe", image, project], own)
+        run([sys.executable, converters / "export_original_rival_dialog.py", image, host, project], own)
+
+    side_by_side(log, game.parent, songs, dialogue,
+                 lambda own, stopped: generate_art(game, project, converters, helpers, own, stopped, layout))
+    generate_audio(game, project, converters, songs=False)  # The race effects of the challenger scene are made above.
+    audio = data / "original_audio"
+    shutil.copyfile(audio / "selection/builtin_samples.bin", audio / "music/builtin_samples.bin")
+    shutil.copytree(HERE / "host", data, dirs_exist_ok=True)
+    shutil.rmtree(project / "src")
+    if (project / "verification").is_dir():
+        shutil.rmtree(project / "verification")
+
+
+def generate_art(game, project, converters, helpers, log, stopped, layout):
+    image = game / "idas3_main_0C020000.bin"
+    host = game / "driveA/HOSTFS"
+    data = project / "data"
+    art = data / "original_assets"
+    def convert_to(own):
+        def convert(name, *args):
+            if stopped.is_set():
+                raise ValueError("Stopped because another part of setup failed.")
+            run([sys.executable, converters / (name + ".py"), *args], own)
+        return convert
+    convert = convert_to(log)
     for name, out in (("extract_original_hud", "hud"), ("extract_original_results", "results"),
                       ("export_original_navigation", "navigation"), ("extract_original_ending", "ending")):
         convert(name, "--hostfs", host, "--out", art / out)
@@ -147,30 +218,37 @@ def generate(game, project, converters, helpers, log, previous_data=None):
             "--bank", "mode_bunta", "--bank", "select0402", "--out", art / "menus/warnings")
     convert("extract_original_session_exit", game, art / "session_exit")
     (project / "src").mkdir(exist_ok=True)
-    convert("extract_original_cars", "--image", image, "--hostfs", host, "--project", project,
-            "--capture-exe", helpers / "capture_original_assembly.exe")
-    convert("import_original_number_plate", "--hostfs", host, "--image", image, "--project", project)
-    convert("export_original_car_appearances", "--root", project, "--image", image, "--hostfs", host,
-            "--capture-exe", helpers / "capture_car_presentation.exe")
-    scratch = game.parent / "car-capture"
-    convert("export_original_car_materials", "--root", project, "--image", image, "--hostfs", host,
-            "--capture-exe", helpers / "capture_original_car_materials.exe", "--work", scratch)
-    convert("export_original_car_colors", "--root", project, "--image", image, "--hostfs", host,
-            "--material-exe", helpers / "capture_original_car_materials.exe",
-            "--geometry-exe", helpers / "capture_car_presentation.exe", "--work", scratch)
-    convert("export_car_geometry_v2", "--root", project, "--image", image, "--hostfs", host,
-            "--capture-exe", helpers / "capture_car_presentation.exe")
-    convert("export_car_assembly_parts", "--root", project, "--hostfs", host)
-    convert("export_car_material_layout", "--root", project, "--hostfs", host, "--image", image)
-    convert("extract_course_roster", "--image", image, "--hostfs", host, "--project", project,
-            "--courses", "0,1,2,3,4,5,6,7,8", "--weather", "0,1")
-    convert("export_course_selections", "--image", image, "--project", project,
-            "--capture-exe", helpers / "capture_course_roster.exe", "--courses", "0,1,2,3,4,5,6,7,8")
-    convert("export_original_course_crows", "--image", image, "--hostfs", host, "--project", project)
-    from disc_objects import generate as generate_objects
-    generate_objects(game, project, helpers, log)
-    from disc_billboards import generate as generate_billboards
-    generate_billboards(host, project, json.loads((HERE / "spectator-layout.json").read_text()))
+    def cars(own, _):
+        convert = convert_to(own)
+        convert("extract_original_cars", "--image", image, "--hostfs", host, "--project", project,
+                "--capture-exe", helpers / "capture_original_assembly.exe")
+        convert("import_original_number_plate", "--hostfs", host, "--image", image, "--project", project)
+        convert("export_original_car_appearances", "--root", project, "--image", image, "--hostfs", host,
+                "--capture-exe", helpers / "capture_car_presentation.exe")
+        scratch = game.parent / "car-capture"
+        convert("export_original_car_materials", "--root", project, "--image", image, "--hostfs", host,
+                "--capture-exe", helpers / "capture_original_car_materials.exe", "--work", scratch)
+        convert("export_original_car_colors", "--root", project, "--image", image, "--hostfs", host,
+                "--material-exe", helpers / "capture_original_car_materials.exe",
+                "--geometry-exe", helpers / "capture_car_presentation.exe", "--work", scratch)
+        convert("export_car_geometry_v2", "--root", project, "--image", image, "--hostfs", host,
+                "--capture-exe", helpers / "capture_car_presentation.exe")
+        convert("export_car_assembly_parts", "--root", project, "--hostfs", host)
+        convert("export_car_material_layout", "--root", project, "--hostfs", host, "--image", image)
+
+    def courses(own, _):
+        convert = convert_to(own)
+        convert("extract_course_roster", "--image", image, "--hostfs", host, "--project", project,
+                "--courses", "0,1,2,3,4,5,6,7,8", "--weather", "0,1")
+        convert("export_course_selections", "--image", image, "--project", project,
+                "--capture-exe", helpers / "capture_course_roster.exe", "--courses", "0,1,2,3,4,5,6,7,8")
+        convert("export_original_course_crows", "--image", image, "--hostfs", host, "--project", project)
+        from disc_objects import generate as generate_objects
+        generate_objects(game, project, helpers, own)
+        from disc_billboards import generate as generate_billboards
+        generate_billboards(host, project, json.loads((HERE / "spectator-layout.json").read_text()))
+
+    side_by_side(log, game.parent, cars, courses)
     complete_frontend(game, project, converters, log)
     complete_driving(game, project, converters, helpers, log)
     convert("export_original_headlight_projection", image, host, project)
@@ -189,18 +267,6 @@ def generate(game, project, converters, helpers, log, previous_data=None):
     run([helpers / "capture_original_demo_course.exe", image, "20", "0", "4089", "31", demo / "course_capture.json"], log)
     convert("export_original_demo_course", image, host, project)
     run([helpers / "capture_original_ranking_records.exe", image, art / "attract/ranking/factory_records.idasrank"], log)
-    from disc_audio import generate as generate_audio
-    reference = None
-    if previous_data is not None:
-        region = "gds-0032c" if layout == JAPANESE else "gds-0033"
-        reference = json.loads((region_recipes(region) / "reference-checks.json").read_text())
-    generate_audio(game, project, converters, previous=previous_data, reference=reference)
-    audio = data / "original_audio"
-    shutil.copyfile(audio / "selection/builtin_samples.bin", audio / "music/builtin_samples.bin")
-    shutil.copytree(HERE / "host", data, dirs_exist_ok=True)
-    shutil.rmtree(project / "src")
-    if (project / "verification").is_dir():
-        shutil.rmtree(project / "verification")
 
 
 def complete_driving(game, project, converters, helpers, log):
@@ -230,8 +296,6 @@ def complete_stock_scenes(game, project, converters, helpers, log):
     convert("extract_original_showroom_details", host, image, project)
     convert("export_original_course_lamps", "--hostfs", host, "--image", image, "--project", project,
             "--capture-exe", helpers / "capture_course_roster.exe")
-    run([helpers / "capture_original_rival_dialog_data.exe", image, project], log)
-    convert("export_original_rival_dialog", image, host, project)
     finish_stock_menus(game, project, converters, helpers, log)
 
 
@@ -507,7 +571,11 @@ def install(chd, security, target, helpers, converters, previous_scores=None):
             private = extract_original(chd, security, temp, helpers, log, expand_assets=True)
             from native_recipe import restore
             restore(private / "idas3_main_0C020000.bin", region_recipes(region), project / "data/disc-player/Idas3Unity.dll")
+            if target.parts[-3:] == ("InitialDUnity_Data", "StreamingAssets", "IDAS3"):
+                from disc_added import from_extracted
+                from_extracted(private, chd)
             generate(private, project, converters, helpers, log, target / "data" if upgrade else previous_scores)
+            print("Checking every file", flush=True)
         disc_extras.install_cache_files(project, HERE, disc_extras.manifest(HERE), {})
         files = inventory(project / "data")
         from disc_storage import trim_conversion_files
@@ -714,7 +782,9 @@ def main():
                         if not args.security:
                             sys.exit(3)
                         with (scratch / "extraction.log").open("w") as log:
-                            private = extract_original(args.chd, args.security, scratch, args.helpers, log)
+                            private = extract_original(args.chd, args.security, scratch, args.helpers, log, expand_assets=True)
+                        from disc_added import from_extracted
+                        from_extracted(private, args.chd)
                         restore(private / "idas3_main_0C020000.bin", recipes, rebuilt)
                     os.replace(rebuilt, source)
                 receipt["files"][key] = expected
@@ -782,5 +852,9 @@ def main():
             args.helpers.resolve(), args.converters.resolve())
 
 if __name__ == "__main__":
+    if os.name == "nt":
+        # Setup uses all the processor it can get, but whatever else the player does on this PC comes first.
+        import ctypes
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)
     main()
 

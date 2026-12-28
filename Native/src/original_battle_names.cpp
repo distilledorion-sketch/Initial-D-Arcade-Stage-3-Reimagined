@@ -89,10 +89,10 @@ std::vector<OriginalNameGlyph> OriginalBattleNames::glyphs(std::uint32_t enemy,b
 }
 void OriginalBattleNames::paint(std::span<std::uint32_t> argb,int width,int height,
         std::uint32_t enemy,std::uint32_t profileMode,std::uint32_t playerCar,std::uint32_t rivalCar,
-        const original::OriginalBattleProfile* profile)const{
+        const original::OriginalBattleProfile* profile,bool nameless)const{
     if(width<=0||height<=0||argb.size()!=std::size_t(width)*height||playerCar>=35||rivalCar>=35)throw std::invalid_argument("Invalid original battle name destination or car");
     if(profileMode==2)enemy=30;
-    for(bool player:{true,false})paintGlyphs(argb,width,height,glyphs(enemy,player,profile));
+    for(bool player:{true,false})if(player||!nameless)paintGlyphs(argb,width,height,glyphs(enemy,player,profile));
     paintLabels(argb,width,height,playerCar,rivalCar,182.f,146.f);
 }
 void OriginalBattleNames::paintTimeAttack(std::span<std::uint32_t> argb,int width,int height,std::uint32_t car,const original::OriginalBattleProfile* profile)const{

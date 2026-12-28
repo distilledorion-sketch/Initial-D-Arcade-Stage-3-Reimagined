@@ -37,6 +37,13 @@ struct OriginalTuningResultSetup {
 };
 //06FCA4..07042A. Called once after result points are committed. Preserves the
 // original random candidate selection, card flags, cooldown and stage repair.
+// Native garage: a sticker taken off by hand stays off and is not offered again.
+// The arcade leaves profile byte167 unused: bit7 = taken off, bits0-1 = the
+// sticker that was worn, so it can go back on. Byte165 keeps the arcade's 0..3.
+bool stickerDeclined(const OriginalBattleProfile&);
+std::uint8_t ownedSticker(const OriginalBattleProfile&); // Worn, or taken off.
+void removeSticker(OriginalBattleProfile&);
+void restoreSticker(OriginalBattleProfile&);
 OriginalTuningResultSetup prepareOriginalResultTuning(OriginalBattleProfile&,const OriginalTuningData&,std::uint32_t& rngSeed);
 struct OriginalTuningMutation {
     bool profileChanged=false;

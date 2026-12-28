@@ -53,6 +53,8 @@ public:
         float x,float y,float scale=1,std::uint32_t color=0xffffffff)const;
     // Reuse the scrolling logo tile across all empty margins of a fitted menu.
     // The center stays untouched; frame is an independent original 60Hz clock.
+    // The same moving pattern over the whole screen, in one piece.
+    void paintMenuBackdrop(std::span<std::uint32_t>,int width,int height,std::uint64_t frame)const;
     void paintMenuMargins(std::span<std::uint32_t>,int width,int height,std::uint64_t frame)const;
 private:
     struct DialogueRow { unsigned speaker=0; std::array<std::string,3> lines; };

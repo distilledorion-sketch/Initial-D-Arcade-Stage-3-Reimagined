@@ -22,8 +22,19 @@ Cancel the file picker to play the current ROM. Setup keeps each prepared region
 in the game folder for later switches. Both versions use the same player saves.
 Updates reuse verified files from a previous installation when they contain the data the new version needs.
 
+STORY MODE AND ITS ROADS
+Story mode and four extra roads (Enna, Momiji, and Special Stage's Myogi and
+Usui) are made from your own copy of Initial D Special Stage for
+PlayStation 2 (SLPM-65268). Maps you already have in Mods\Maps are kept. The game asks for its disc image once: a .chd,
+.iso or .bin file. To add it later, put the disc image in the rom folder and
+start the game. Making it takes a few minutes and about 5 GB of free space
+for that time; about 0.6 GB stays. The disc image is not needed afterwards.
+Everything else, including Four Passes, Replays and the garage, works without
+that disc.
+
 Setup reads the disc and builds the local files for the original courses,
-cars, sounds and interface. Leave the window open until setup finishes.
+cars, sounds and interface. The window shows every step and about how long is
+left. This takes several minutes, only the first time.
 Setup copies the verified disc and security file into rom. Move the entire game
 folder to keep the disc, extracted assets and player data together.
 Open Verify Game Files.cmd to verify the installed cache, courses and music.
@@ -50,7 +61,8 @@ The original nine courses and full Stage 3 soundtrack come from your disc.
 Extra songs and Sound Room tracks are included. The game runs with no mod maps.
 To install an optional track, extract its ZIP into Mods\Maps beside the game.
 Download mod maps at https://gamebanana.com/games/26479.
-For example, the Enna Skyline pack creates Mods\Maps\ENNA. Put any older optional course you want to use in Mods\Maps.
+For example, the Hakone pack creates Mods\Maps\HAKONE. Enna, Momiji and
+Special Stage's Myogi and Usui come from your Special Stage disc instead. Put any older optional course you want to use in Mods\Maps.
 To make a car or HUD skin, open Mods\Texture Workshop.cmd and choose a car
 or HUD bank. The workshop exports editable PNGs from your disc to
 Mods\Workshop. Edit a PNG and copy it to the matching folder under Mods\Cars
@@ -127,5 +139,5 @@ Unity Editor or external downloads are required for setup.
 
 Tool acknowledgments
 CHD tools from MAME, hardware arithmetic reference from Flycast, Unicorn
-Engine 2.1.4, minimp3 (upstream revision 1428237), and CPython 3.13. Notices are under InitialDUnity_Data/GameSetup/licenses and its python folder. Game source files are supplied by the player.
+Engine 2.1.4, minimp3 (upstream revision 1428237), Pillow 12.3, and CPython 3.13. Notices are under InitialDUnity_Data/GameSetup/licenses and its python folder. Game source files are supplied by the player.
 

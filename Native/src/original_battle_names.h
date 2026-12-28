@@ -22,7 +22,7 @@ public:
     void paintTimeAttack(std::span<std::uint32_t>,int,int,std::uint32_t,const original::OriginalBattleProfile*)const;
     void paint(std::span<std::uint32_t> argb,int width,int height,
         std::uint32_t enemy,std::uint32_t profileMode,std::uint32_t playerCar,std::uint32_t rivalCar,
-        const original::OriginalBattleProfile* profile=nullptr)const;
+        const original::OriginalBattleProfile* profile=nullptr,bool nameless=false)const;
     // Source profile3 positions and profile font; Unicode conversion is the
     // native network-name adapter. Longer names fit the original name column.
     OriginalOnlineBattleName onlineName(const std::string& utf8,bool player,std::uint32_t car)const;

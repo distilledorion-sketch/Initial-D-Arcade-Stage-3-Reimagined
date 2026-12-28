@@ -12,6 +12,9 @@ struct OriginalResultTuningVisit {
     bool initialized=false,previewStarted=false,basicCompletionPresented=false;
     std::uint32_t previewRemovalFrames=0;
 };
+// Native garage only. It spends the driver's real points: Tune Up offers the
+// same point-gated steps as a race result, Exterior only the optional parts.
+enum class OriginalGarageTuning {None,TuneUp,Exterior};
 struct OriginalResultTuningVisitBegin {
     OriginalBattleResultCommit balanceCommit;
     bool profileChanged=false;
@@ -44,7 +47,8 @@ struct OriginalResultTuningVisitFrame {
 OriginalResultTuningVisitBegin beginOriginalResultTuningVisit(
     OriginalResultTuningVisit&,OriginalBattleProfile&,const OriginalTuningData&,
     std::uint32_t& sharedRandomSeed,const OriginalBattleResultAnimationSetup&,
-    std::vector<std::uint8_t>* fullTuneOffers=nullptr);
+    std::vector<std::uint8_t>* fullTuneOffers=nullptr,
+    OriginalGarageTuning garage=OriginalGarageTuning::None);
 // Complete owner update. Child commands1..6 are dispatched here exactly once;
 // callers must not dispatch frame.child.command again. Command14 starts the
 // source exit fade. Completed visits are inert, including profile and events.

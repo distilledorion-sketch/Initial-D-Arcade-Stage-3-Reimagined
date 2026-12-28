@@ -13,6 +13,8 @@
 /RuntimeData/
 /BridgeBuild/
 /Native/build*/
+/Native/fastdraw/build/
+/Native/fastdraw/*.gen.cginc
 /Native/bin*/
 /Native/userdata/
 /Native/verification/

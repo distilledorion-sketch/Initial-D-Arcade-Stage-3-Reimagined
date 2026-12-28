@@ -1,5 +1,6 @@
 #include "unity_ui_capture.h"
 #include "frontend.h"
+#include "garage_words_ja.h"
 #include "car_catalog.h"
 #include "original_choice_menu.h"
 #include "original_menu_chunks.h"
@@ -19,6 +20,12 @@
 #include <utility>
 
 namespace idas3 {
+namespace {
+constexpr int garageConfirmFrames=24;
+constexpr int garageFadeFrames=8;
+constexpr int modeConfirmFrames=120,modeFadeFrames=15; // The arcade's own, for Garage and Story on Select Game Mode too.
+constexpr int saveRowTop=100,saveRowPitch=54,saveRowHeight=44;
+}
 namespace {
 int regionalMenuChunk(std::string_view bank,int index){
 #ifdef IDAS3_JAPANESE_PLAYER
@@ -95,6 +102,7 @@ void Frontend::drawHakoneBackdrop(int width,int height) {
 std::vector<int> Frontend::courseChoices()const {
     if(gameMode==original::OriginalGameMode::TimeAttack){
         std::vector<int> choices{0,1,2,3,5,8,4,6,7};
+        if(passesOffered())choices.push_back(passTab);
         if(!installedModCourses.empty())choices.push_back(modsTab);
         return choices;
     }
@@ -104,6 +112,7 @@ std::vector<int> Frontend::courseChoices()const {
     return result;
 }
 int Frontend::carouselChoice()const {
+    if(passTile&&stage==FrontendStage::Course&&passesOffered())return passTab;
     return stage==FrontendStage::Course&&gameMode==original::OriginalGameMode::TimeAttack&&isImportedCourse(course)?modsTab:course;
 }
 void Frontend::selectModTrack(int id){
@@ -141,6 +150,7 @@ void menuBorder(std::vector<std::uint32_t>& canvas,int w,int h,int x,int y,int r
     menuRect(canvas,w,h,x,y,1,rh,color);menuRect(canvas,w,h,x+rw-1,y,1,rh,color);
 }
 }
+bool Frontend::passesOffered()const{return gameMode==original::OriginalGameMode::TimeAttack&&passOffered&&const_cast<Frontend*>(this)->moreAvailable();} // Looks for the art once.
 void Frontend::drawModsTile(int w,int h,float x,float y,float scale){
     const int left=int(x-48*scale),top=int(y-32*scale);
     menuRect(pixels,w,h,left,top,int(96*scale),int(64*scale),menuPanel);
@@ -346,7 +356,7 @@ Frontend::Bank& Frontend::bank(const std::string& name) {
     auto found=banks.find(name);
     if(found!=banks.end()) return found->second;
     const bool cardField=name=="cardcheck"||name=="cardcheck_car"||name=="cardfont_a"||name=="cardfont_h"||name=="cardfont_k";
-    const auto folder=cardField?projectRoot/"data/original_assets/saved_data"/name:assetRoot/name;
+    const auto folder=cardField?projectRoot/"data/original_assets/saved_data"/name:name=="v3sK12shop"?projectRoot/"data/original_assets/tuning"/name:assetRoot/name;
     Bank loaded{NativeModel::load(folder/(name+".idasmesh")),NativeTextureBank::load(folder/"textures"/"textures.idastex")};
     if(name=="v3sV00wait"){
         for(auto& chunk:loaded.model.chunks)orderOpponentTable(chunk);
@@ -365,10 +375,12 @@ void Frontend::change(int delta) {
     // original cabinet wheel repeat timing are not asserted by this function.
     switch(stage) {
     case FrontendStage::SavedData:savedData_->change(delta);break;
+    case FrontendStage::Garage:changeGarage(delta);break;
+    case FrontendStage::Story:changeStory(delta);break;
+    case FrontendStage::Passes:case FrontendStage::Replays:changeMore(delta);break;
     case FrontendStage::SaveSelect:
         if(saveDeleteRequested>=0)break;
         if(saveDeleteOpen)saveDeleteSelected=wrapped(saveDeleteSelected+delta,2);
-        else if(saveActionsOpen)saveActionSelected=wrapped(saveActionSelected+delta,3);
         else saveSelected=int(wrapped(saveSelected+delta,int(saveFiles.size())));
         ++canvasRevision;previousKey.clear();
         break;
@@ -424,6 +436,8 @@ void Frontend::change(int delta) {
             if(courseSlot<=3){++courseSlot;courseScroll=0;}else courseScroll=5;
         }
         const int target=choices[std::size_t(next)];
+        passTile=target==passTab;
+        if(passTile){carouselCourse=target;displayedCourseScroll=courseScroll;break;}
         if(target==modsTab)selectModTrack(lastModCourse<0?installedModCourses.front():lastModCourse);
         else course=target;
         carouselCourse=target;displayedCourseScroll=courseScroll;
@@ -433,8 +447,7 @@ void Frontend::change(int delta) {
     case FrontendStage::Name:nameInput.steering=delta>0?1.f:-1.f;break;
     case FrontendStage::TuningCourse:tuningCourseSelected=unsigned(wrapped(int(tuningCourseSelected)+delta,int(tuningCourseMenu.count504)));break;
     case FrontendStage::Mode:
-        gameMode=original::OriginalGameMode(wrapped(int(gameMode)+delta,3));
-        original::selectOriginalGameMode(modeState,gameMode);break;
+        changeMode(delta);break;
     case FrontendStage::Route: if(delta%2) reverse=!reverse; break;
     case FrontendStage::Weather: if(delta%2) wet=!wet; break;
     case FrontendStage::Time: if(delta%2) night=!night; break;
@@ -449,6 +462,8 @@ bool Frontend::back() {
         if(!confirmationInProgress())inspectionCancelRequested=true;
         return true;
     }
+    if(stage==FrontendStage::Garage){backGarage();return true;}
+    if(stage==FrontendStage::Story||morePage()){if(carConfirmationFrame<0&&garageBackFrame<0)garageBackFrame=0;return true;}
     if(carConfirmationFrame>=0)return true;
     if(modsFocus!=ModsFocus::Closed){
         if(modsFocus==ModsFocus::Tracks)modsFocus=ModsFocus::Closed;
@@ -460,27 +475,29 @@ bool Frontend::back() {
     if(stage==FrontendStage::Name){if(inputReady())nameInput.backPressed=true;return true;}
     // Main12AD80 has confirm/timeout input, no cancel branch.
     if(stage==FrontendStage::TuningCourse){
-        if(savedCarTuningCourse){savedCarTuningCourse=false;stage=FrontendStage::Car;synchronizeStage();}
+        if(savedCarTuningCourse){savedCarTuningCourse=false;stage=garageCourse?FrontendStage::Garage:FrontendStage::Car;garageCourse=false;synchronizeStage();}
         return true;
     }
+    if(garageTransmissionOpen()){if(inputReady())garageBackFrame=0;return true;}
     if(stage==FrontendStage::Transmission&&savedCarTransmission){
         automatic=battleProfile.u(68)==0;
         if(savedTransmissionReturnToCar){stage=FrontendStage::Car;saveCarPreviewReset=true;}
         else{
             changingSavedCar=false;stage=FrontendStage::SaveSelect;
-            saveActionsOpen=saveActionsEnabled;saveActionSelected=0;
         }
         synchronizeStage();return true;
     }
     if(stage==FrontendStage::SaveSelect){
         if(saveDeleteRequested>=0)return true;
         if(saveDeleteOpen){saveDeleteOpen=false;saveDeleteSelected=0;saveDeleteFailed=false;previousKey.clear();return true;}
-        if(saveActionsOpen){saveActionsOpen=false;previousKey.clear();return true;}
         stage=FrontendStage::Title;savedDriverSelected=false;synchronizeStage();return true;
     }
     if(stage==FrontendStage::Mode&&savedDriverSelected){selectSavedCarTransmission();return true;}
+    if(stage==FrontendStage::Make&&changingSavedCar&&garageNewCar){
+        changingSavedCar=garageNewCar=false;stage=FrontendStage::Garage;synchronizeStage();return true;
+    }
     if(stage==FrontendStage::Make&&changingSavedCar){
-        changingSavedCar=false;stage=FrontendStage::SaveSelect;saveActionsOpen=saveActionsEnabled;saveActionSelected=0;
+        changingSavedCar=false;stage=FrontendStage::SaveSelect;
         synchronizeStage();return true;
     }
     if(stage==FrontendStage::Mode){stage=FrontendStage::Transmission;return true;}
@@ -509,7 +526,6 @@ void Frontend::selectInspectionCompletion(){
     previousKey.clear();
 }
 void Frontend::beginCarInspection(){
-    saveActionsOpen=false;
     savedCarTransmission=savedTransmissionReturnToCar=savedCarTuningCourse=false;
     changingSavedCar=false;savedDriverSelected=true;
     inspectionActive=true;
@@ -522,7 +538,7 @@ void Frontend::beginCarInspection(){
 void Frontend::cancelCarInspection(){
     inspectionActive=inspectionCompleteRequested=inspectionCancelRequested=false;
     inspectionAwaitingSave=inspectionCommitRequested=false;
-    stage=FrontendStage::SaveSelect;saveActionsOpen=true;saveActionSelected=0;
+    stage=FrontendStage::SaveSelect;
     savedDriverSelected=changingSavedCar=false;stageInitialized=false;synchronizeStage();previousKey.clear();
 }
 void Frontend::selectSavedCarTransmission(bool returnToCar){
@@ -543,6 +559,10 @@ void Frontend::initializeColorSelection(){
 unsigned Frontend::selectedColor()const{
     if(stage==FrontendStage::Car&&stageInitialized&&observedStage==stage&&colorSelectionMake==make&&
             colorSelection.currentColor684<original::carPaintCount)return colorSelection.currentColor684;
+    if(garagePaint>=0&&(stage==FrontendStage::Garage||garageTransmissionOpen()))return unsigned(garagePaint);
+    return savedColor();
+}
+unsigned Frontend::savedColor()const{
     const auto saved=battleProfile.u(64);return saved<original::carPaintCount?saved:0;
 }
 void Frontend::driverProfileLoaded(){
@@ -565,7 +585,14 @@ void Frontend::changeColor(int delta){
         return;
     }
     if(stage==FrontendStage::SavedData){if(delta)savedData_->moveRow(delta);return;}
-    if(stage==FrontendStage::SaveSelect){change(-delta);return;}
+    if(choosingGaragePart()){synchronizeStage();if(inputReady()&&delta)changeGaragePart(delta>0?-1:1);return;}
+    if(choosingGarageColor()){
+        synchronizeStage();if(!inputReady()||!delta||garageCars.empty())return;
+        garageNote.clear();garagePaint=wrapped(int(selectedColor())+(delta>0?1:-1),int(original::carPaintCount));
+        if(unsigned(garagePaint)==savedColor())garagePaint=-1;
+        return;
+    }
+    if(stage==FrontendStage::SaveSelect||stage==FrontendStage::Garage||stage==FrontendStage::Story||morePage()){change(-delta);return;}
     if(stage==FrontendStage::Name){if(inputReady()&&delta)nameInput.rowJump=delta>0?-1:1;return;}
     synchronizeStage();if(stage!=FrontendStage::Car||!inputReady()||!delta)return;
     pendingColorButtons|=delta>0?0x20:0x10;
@@ -589,24 +616,23 @@ bool Frontend::confirm() {
         return false;
     }
     if(stage==FrontendStage::SavedData){savedData_->confirm();return false;}
+    if(stage==FrontendStage::Garage){confirmGarage();return false;}
+    if(stage==FrontendStage::Story){confirmStory();return false;}
+    if(morePage()){confirmMore();return false;}
     if(stage==FrontendStage::Title){titleConfirmPending=true;return false;}
     if(stage==FrontendStage::SaveSelect){
-        if(saveFileChosen||saveCarChangeRequested||saveDeleteRequested>=0)return false;
+        if(saveFileChosen||saveDeleteRequested>=0)return false;
         if(saveDeleteOpen){
             if(saveDeleteSelected==1&&saveFiles.at(std::size_t(saveSelected)).used)saveDeleteRequested=saveSelected;
             else {saveDeleteOpen=false;saveDeleteSelected=0;saveDeleteFailed=false;}
             previousKey.clear();return false;
         }
-        if(saveActionsEnabled&&saveFiles.at(std::size_t(saveSelected)).used){
-            if(!saveActionsOpen){saveActionsOpen=true;saveActionSelected=0;previousKey.clear();return false;}
-            if(saveActionSelected==1){saveCarChangeRequested=true;return false;}
-            if(saveActionSelected==2){saveDeleteOpen=true;saveDeleteSelected=0;saveDeleteFailed=false;previousKey.clear();return false;}
-        }
-        saveFileChosen=true;return false;
+        carConfirmationFrame=0;return false; // Chosen once the screen has faded out.
     }
     if(stage==FrontendStage::Name){nameInput.confirmPressed=true;return false;}
     if(stage==FrontendStage::TuningCourse){tuningCourseConfirmPending=true;carConfirmationFrame=0;return false;}
     if(stage==FrontendStage::Transmission){transmissionConfirmPending=true;carConfirmationFrame=0;return false;}
+    if(stage==FrontendStage::Mode&&garageTile){if(moreTile){if(inputReady())carConfirmationFrame=0;}else if(storyTile)openStory();else openGarage();return false;}
     if(stage==FrontendStage::Mode){modeConfirmPending=true;carConfirmationFrame=0;return false;}
     if(choiceStage(stage)){carConfirmationFrame=0;return false;}
     if(stage==FrontendStage::Car){synchronizeCarousel();carConfirmPending=true;carConfirmationFrame=0;return false;}
@@ -618,36 +644,33 @@ bool Frontend::confirm() {
     }
     stage=FrontendStage(int(stage)+1); return false;
 }
+namespace {
+// 1 Yes, 0 No, -1 neither.
+int saveAnswerAt(float x,float y){return y<290||y>=354?-1:x>=165&&x<289?1:x>=350&&x<458?0:-1;}
+}
 bool Frontend::clickSaveMenu(float x,float y){
     if(stage!=FrontendStage::SaveSelect||!std::isfinite(x)||!std::isfinite(y))return false;
-    if(saveFileChosen||saveCarChangeRequested||saveDeleteRequested>=0)return true;
+    if(!inputReady()||saveFileChosen||saveDeleteRequested>=0)return true;
     if(saveDeleteOpen){
-        if(y>=270&&y<306){
-            if(x>=180&&x<308){saveDeleteSelected=0;confirm();}
-            else if(x>=332&&x<460){saveDeleteSelected=1;confirm();}
-        }
+        if(const int answer=saveAnswerAt(x,y);answer>=0){saveDeleteSelected=answer;previousKey.clear();confirm();}
         return true;
     }
     for(int slot=0;slot<int(saveFiles.size());++slot){
-        const int top=110+slot*59;
-        if(x>=42&&x<294&&y>=top&&y<top+50){
-            saveSelected=slot;saveActionsOpen=false;saveActionSelected=0;
-            previousKey.clear();confirm();return true;
-        }
+        const int top=saveRowTop+slot*saveRowPitch;
+        if(x>=89&&x<551&&y>=top&&y<top+saveRowHeight){saveSelected=slot;previousKey.clear();confirm();return true;}
     }
-    if(saveActionsOpen&&y>=365&&y<395){
-        if(x>=326&&x<449){saveActionSelected=0;previousKey.clear();confirm();}
-        else if(x>=459&&x<582){saveActionSelected=1;previousKey.clear();confirm();}
-    }
-    if(saveActionsOpen&&x>=326&&x<582&&y>=399&&y<425){
-        if(x<449){saveActionSelected=2;previousKey.clear();confirm();}
-    }
+    if(x>=350&&x<508&&y>=428&&y<461)requestSaveDelete();
     return true;
+}
+bool Frontend::requestSaveDelete(){
+    if(stage!=FrontendStage::SaveSelect||!inputReady()||saveFileChosen||saveDeleteOpen||saveDeleteRequested>=0||
+        !saveDeleteEnabled||!saveFiles.at(std::size_t(saveSelected)).used)return false;
+    saveDeleteOpen=true;saveDeleteSelected=0;saveDeleteFailed=false;previousKey.clear();return true;
 }
 bool Frontend::hoverSaveMenu(float x,float y){
     if(stage!=FrontendStage::SaveSelect||!std::isfinite(x)||!std::isfinite(y))return false;
-    if(saveDeleteOpen&&saveDeleteRequested<0&&y>=270&&y<306){
-        const int selected=x>=180&&x<308?0:x>=332&&x<460?1:-1;
+    if(saveDeleteOpen&&saveDeleteRequested<0){
+        const int selected=saveAnswerAt(x,y);
         if(selected>=0&&selected!=saveDeleteSelected){saveDeleteSelected=selected;previousKey.clear();}
     }
     return true;
@@ -655,8 +678,8 @@ bool Frontend::hoverSaveMenu(float x,float y){
 void Frontend::finishSaveDeletion(bool success){
     saveDeleteRequested=-1;saveDeleteSelected=0;saveDeleteFailed=!success;
     if(success){
-        saveFiles.at(std::size_t(saveSelected))={};saveDeleteOpen=false;saveActionsOpen=false;
-        saveActionSelected=0;savedDriverSelected=false;changingSavedCar=false;
+        saveFiles.at(std::size_t(saveSelected))={};saveDeleteOpen=false;
+        savedDriverSelected=false;changingSavedCar=false;
     }
     previousKey.clear();
 }
@@ -707,7 +730,8 @@ void Frontend::synchronizeSelectionMusicStage(){
     // and it leads straight into Make, so it takes TYPE too. Left on the
     // default SELECT it stopped, unloaded and reloaded the bank one frame
     // after the player picked a file.
-    const auto cue=stage==FrontendStage::SavedData||stage==FrontendStage::SaveSelect||stage==FrontendStage::Make||stage==FrontendStage::Car||stage==FrontendStage::Transmission||stage==FrontendStage::Name||stage==FrontendStage::TuningCourse
+    // The garage is native; it shares the save screen's song by request.
+    const auto cue=stage==FrontendStage::Garage||stage==FrontendStage::Story||morePage()||stage==FrontendStage::SavedData||stage==FrontendStage::SaveSelect||stage==FrontendStage::Make||stage==FrontendStage::Car||stage==FrontendStage::Transmission||stage==FrontendStage::Name||stage==FrontendStage::TuningCourse
         ?original::OriginalSelectionMusicCue::Type:original::OriginalSelectionMusicCue::Select;
     appendSelectionMusic(original::requestOriginalSelectionMusic(selectionMusic,cue));
 }
@@ -717,9 +741,14 @@ void Frontend::synchronizeStage(){
     modsFocus=ModsFocus::Closed;
     const bool acceptedStart=stageInitialized&&observedStage==FrontendStage::Title&&
         stage==FrontendStage::SaveSelect&&attractExit.finishFlag28;
+    saveFadeIn=stageInitialized&&observedStage==FrontendStage::Title;
+    storyTile=stage==FrontendStage::Mode&&stageInitialized&&observedStage==FrontendStage::Story;
+    moreTile=stage!=FrontendStage::Mode||!stageInitialized?0:observedStage==FrontendStage::Replays?1:0;
+    if(stage!=FrontendStage::Passes)passTile=stage==FrontendStage::Course&&stageInitialized&&observedStage==FrontendStage::Passes;
+    garageTile=storyTile||moreTile||(stage==FrontendStage::Mode&&stageInitialized&&observedStage==FrontendStage::Garage);garageBackFrame=-1;
     observedStage=stage;stageInitialized=true;carFrame=0;carConfirmationFrame=-1;selectionExitFrame=-1;
     if(stage!=FrontendStage::TuningCourse)savedCarTuningCourse=false;
-    if(stage!=FrontendStage::Transmission)savedCarTransmission=savedTransmissionReturnToCar=false;
+    if(stage!=FrontendStage::Transmission)savedCarTransmission=savedTransmissionReturnToCar=garageTransmission=false;
     buntaBadgeCourse=-1;buntaBadgeFrame=0;
     makerConfirmPending=false;frameRemainder=0;
     carConfirmPending=carCancelPending=false;
@@ -862,6 +891,13 @@ void Frontend::advance(double seconds,bool modeCovered) {
             }
             return false;
         }
+        if(stage==FrontendStage::Garage)return advanceGarage();
+        if(stage==FrontendStage::Story)return advanceStoryPage();
+        if(morePage())return advanceMorePage();
+        if(stage==FrontendStage::SaveSelect){
+            if(carConfirmationFrame>=0&&carConfirmationFrame<garageConfirmFrames&&++carConfirmationFrame==garageConfirmFrames)saveFileChosen=true;
+            return false;
+        }
         if(stage==FrontendStage::Course&&gameMode==original::OriginalGameMode::BuntaChallenge)
             buntaBadgeFrame=std::min(buntaBadgeFrame+1,34u);
         if(selectionExitFrame>=0){
@@ -936,6 +972,11 @@ void Frontend::advance(double seconds,bool modeCovered) {
             }
             return false;
         }
+        if(garageTransmissionOpen()&&garageBackFrame>=0){
+            // Back fades out, then shows the same car and color again.
+            if(++garageBackFrame<garageFadeFrames)return false;
+            stage=FrontendStage::Garage;synchronizeStage();return true;
+        }
         if(stage==FrontendStage::Transmission){
             const auto events=original::tickOriginalTransmissionMenuTransition(transmissionTransition,{transmissionConfirmPending,automatic?0u:1u});
             transmissionConfirmPending=false;
@@ -951,7 +992,8 @@ void Frontend::advance(double seconds,bool modeCovered) {
                 }
                 if(savedCarTransmission){
                     battleProfile.setu(68,transmissionTransition.profileTransmission68);
-                    driverProfileCommit=true;stage=FrontendStage::Mode;
+                    driverProfileCommit=true;stage=garageTransmission?FrontendStage::Garage:FrontendStage::Mode;
+                    if(garageTransmission){battleProfile.setu(64,garagePaint>=0?unsigned(garagePaint):savedColor());garagePaint=-1;garageRequest=GarageRequest::CarChosen;}
                 }
                 else if(command==8||command==0x08020004u)stage=FrontendStage::Mode;
                 else if(command==0x06020004u)stage=FrontendStage::Name;
@@ -972,7 +1014,7 @@ void Frontend::advance(double seconds,bool modeCovered) {
             if(events.parentRequested){
                 const auto command=tuningCourseMenu.parentEvent64;
                 if(inspectionActive){inspectionCommitRequested=inspectionAwaitingSave=true;return true;}
-                if(savedCarTuningCourse){savedCarTuningCourse=false;stage=FrontendStage::Mode;}
+                if(savedCarTuningCourse){savedCarTuningCourse=false;stage=garageCourse?FrontendStage::Garage:FrontendStage::Mode;garageCourse=false;}
                 else if(command&1u)stage=FrontendStage::Name;
                 else if(command==0x08020004u)stage=FrontendStage::Mode;
                 else throw std::logic_error("Unsupported original tuning-course parent route");
@@ -1017,6 +1059,8 @@ void Frontend::advance(double seconds,bool modeCovered) {
                 original::advanceOriginalModeMenuDraw(modeTransition);
                 return false;
             }
+            if(garageTile&&!garageOffered){garageTile=storyTile=false;moreTile=0;carConfirmationFrame=-1;modeConfirmationPhase=0;}
+            if(garageTile&&modeTransition.phase468==1)return advanceGarageTile();
             modeTransition.profilePoints72=battleProfile.u(72);modeTransition.profileFlags1180=battleProfile.u(1180);
             const auto events=original::tickOriginalModeMenuTransition(modeTransition,{modeConfirmPending,std::uint32_t(gameMode)});
             modeConfirmPending=false;gameMode=original::OriginalGameMode(modeTransition.selected564);
@@ -1062,6 +1106,7 @@ void Frontend::advance(double seconds,bool modeCovered) {
             else if(stage==FrontendStage::Course&&gameMode==original::OriginalGameMode::LegendOfTheStreets){
                 rivalChoice=int(original::originalLegendChoices(battleProfile,unsigned(course)).selected);selectRival();stage=FrontendStage::Rival;carFrame=0;
             }
+            else if(carouselChoice()==passTab){passRequest=-1;moreNote={};moreNoteFrames=0;stage=FrontendStage::Passes;synchronizeStage();return true;}
             else if(stage==FrontendStage::Course&&gameMode==original::OriginalGameMode::TimeAttack){
                 // Start a fresh setup on the left choices. Saved race flags and
                 // browsing Snow must not preselect the next course's conditions.
@@ -1183,12 +1228,18 @@ void Frontend::drawCourseRecords(int width,int height) {
     }
 }
 std::uint32_t Frontend::choiceFadeArgb()const {
+    if(stage==FrontendStage::Garage||stage==FrontendStage::Story||morePage()||(stage==FrontendStage::Mode&&garageTile))return garageFadeArgb();
+    if(stage==FrontendStage::SaveSelect){
+        const int step=carConfirmationFrame>=0?carConfirmationFrame-(garageConfirmFrames-garageFadeFrames)+1:saveFadeIn?garageFadeFrames-int(std::min(carFrame,8u)):0;
+        return std::uint32_t(std::clamp(step,0,garageFadeFrames)*255/garageFadeFrames)<<24;
+    }
     if(stage<FrontendStage::Course||stage>FrontendStage::Rival)return 0;
     // Course and condition pages are one continuous selection flow. Only
     // its final confirmation leaves the screen; TA owns that departure in
     // selectionExitFrame, including the forced Happo/Snow conditions.
     if(stage>=FrontendStage::Route&&stage<=FrontendStage::Time)return 0;
-    if(stage==FrontendStage::Course&&gameMode==original::OriginalGameMode::TimeAttack)return 0;
+    // Four Passes is a page of its own, so the selector fades to it and back.
+    if(stage==FrontendStage::Course&&gameMode==original::OriginalGameMode::TimeAttack&&carouselChoice()!=passTab)return 0;
     if(carConfirmationFrame>=0){
         const int end=stage==FrontendStage::Rival?130:
             stage==FrontendStage::Course&&gameMode==original::OriginalGameMode::BuntaChallenge?122:31;
@@ -1217,6 +1268,7 @@ void Frontend::drawCourseCarousel(int width,int height) {
         if(scale>0){
             const int selectedCourse=choices[std::size_t(index)];
             if(selectedCourse==modsTab)drawModsTile(width,height,x,128.f,scale);
+            else if(selectedCourse==passTab)drawPassTile(width,height,x,128.f,scale);
             else draw("v3sK01course",courseThumbnailChunk[std::size_t(selectedCourse)],width,height,x,128.f,scale);
         }
         index=wrapped(index+1,count);
@@ -1355,6 +1407,9 @@ void Frontend::advanceMenuBackdrop(double seconds){
     menuBackdropRemainder-=double(frames);menuBackdropFrame+=frames;
 }
 #include "frontend_battle_entry.inl"
+#include "frontend_garage.inl"
+#include "story_page.inl"
+#include "extra_page.inl"
 
 const std::vector<std::uint32_t>& Frontend::paint(int width,int height) {
     synchronizeStage();
@@ -1371,10 +1426,11 @@ const std::vector<std::uint32_t>& Frontend::paint(int width,int height) {
         return displayPixels;
     }
     const auto& canvas=paintOriginalCanvas();
-    if(width==640&&height==480)return canvas;
+    const bool onePiece=movingPage()&&gasstandLoaded&&unityUiEnabled();
+    if(width==640&&height==480&&!onePiece)return canvas;
     const bool menuMargins=stage!=FrontendStage::Title&&std::int64_t(width)*3!=std::int64_t(height)*4;
     if(displayedCanvas==&canvas&&displayedRevision==canvasRevision&&displayedWidth==width&&displayedHeight==height&&
-        (!menuMargins||displayedBackdropFrame==menuBackdropFrame))return displayPixels;
+        ((!menuMargins&&!onePiece)||displayedBackdropFrame==menuBackdropFrame))return displayPixels;
     // Original menu geometry and color blending live on the640x480 arcade
     // canvas. Scaling that finished frame avoids rerasterizing the same tiny
     // authored textures across millions of host pixels during each animation.
@@ -1384,6 +1440,7 @@ const std::vector<std::uint32_t>& Frontend::paint(int width,int height) {
         const auto& extension=titleExtension.at(0);const float cover=std::max(float(width)/extension.width,float(height)/extension.height);
         compositeImage(displayPixels,width,height,extension,(width-extension.width*cover)*.5f,(height-extension.height*cover)*.5f,extension.width*cover,extension.height*cover);
     }
+    if(onePiece)gasstand.paintMenuBackdrop(displayPixels,width,height,menuBackdropFrame);
     const float fit=std::min(float(width)/640.f,float(height)/480.f);
     const int drawWidth=std::max(1,int(640.f*fit)),drawHeight=std::max(1,int(480.f*fit));
     const int left=(width-drawWidth)/2,top=(height-drawHeight)/2;
@@ -1394,7 +1451,7 @@ const std::vector<std::uint32_t>& Frontend::paint(int width,int height) {
     for(int y=0;y<drawHeight;++y){const auto* row=canvas.data()+std::size_t(y*480/drawHeight)*640;auto* destination=displayPixels.data()+std::size_t(top+y)*width+left;
         for(int x=0;x<drawWidth;++x)destination[x]=row[columns[std::size_t(x)]];}
     }
-    if(menuMargins)paintMenuMargins(displayPixels,width,height);
+    if(menuMargins&&!onePiece)paintMenuMargins(displayPixels,width,height);
     if(stage==FrontendStage::Title&&attractChildId==7)demoOverlays.extendBackdrop(displayPixels,width,height,titleFrame?titleFrame-1:0);
     displayedCanvas=&canvas;displayedRevision=canvasRevision;displayedWidth=width;displayedHeight=height;
     displayedBackdropFrame=menuBackdropFrame;
@@ -1455,113 +1512,16 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
         pixels.assign(width*height,0xff000000u);unityUiClear(pixels.data(),width,height,0xff000000u);
         savedData_->paint(pixels,width,height,battleProfile);return pixels;
     }
+    if(stage==FrontendStage::Garage)return paintGarage();
+    if(stage==FrontendStage::Story)return paintStory();
+    if(morePage())return paintMore();
     if(stage==FrontendStage::TuningCourse){
         const std::vector<int> key{int(stage),int(tuningCourseMenu.frame492)};
         if(key==previousKey)return pixels;previousKey=key;++canvasRevision;
         pixels.assign(width*height,0xff000000u);unityUiClear(pixels.data(),width,height,pixels.empty()?0:pixels[0]);
         tuningPresentation->paintCanvas(pixels,width,height,tuningCourseMenu,battleProfile.u(1176));return pixels;
     }
-    if(stage==FrontendStage::SaveSelect){
-        const int language=customMenuLanguage();
-        const auto& font=language&&localizedMenuFonts[language-1].ready()?localizedMenuFonts[language-1]:menuFont;
-        const std::vector<int> key{int(stage),language,saveSelected,int(saveFileCarLive),int(saveActionsOpen),saveActionSelected,
-            int(saveDeleteOpen),saveDeleteSelected,int(saveDeleteFailed),
-            int(saveFiles.at(std::size_t(saveSelected)).level)};
-        if(key==previousKey)return pixels;previousKey=key;++canvasRevision;
-        constexpr auto ink=menuInk,panel=menuPanel,raised=menuRaised;
-        constexpr auto edge=menuEdge,red=menuAccent,white=menuWhite,muted=menuMuted;
-        pixels.assign(std::size_t(width)*height,ink);unityUiClear(pixels.data(),width,height,ink);
-        const auto fill=[&](int x,int y,int w,int h,std::uint32_t argb){menuRect(pixels,width,height,x,y,w,h,argb);};
-        const auto frame=[&](int x,int y,int w,int h,std::uint32_t argb){menuBorder(pixels,width,height,x,y,w,h,argb);};
-        const auto text=[&](std::string_view value,float x,float y,float size,std::uint32_t color,float maxWidth=1000.f){
-            const float measured=font.width(value,size);
-            if(measured>maxWidth)size*=maxWidth/measured;
-            font.paint(pixels,width,height,value,x,y,size,color);
-        };
-        const auto tr=[&](std::string_view value){return language&&localizedMenuFonts[language-1].ready()?customMenuText(value):value;};
-        const auto number=[](unsigned value){return (value<10?std::string("0"):std::string())+std::to_string(value);};
-        const auto& chosen=saveFiles[std::size_t(std::clamp(saveSelected,0,int(saveFiles.size())-1))];
-        const auto used=std::count_if(saveFiles.begin(),saveFiles.end(),[](const auto& file){return file.used;});
-
-        fill(24,18,592,446,ink);frame(24,18,592,446,red);
-        text(tr("SAVE SELECT"),42,31,30,white);
-        text(tr("INITIAL D / SELECT A DRIVER"),43,73,11,muted);
-        const auto count=std::to_string(used)+" / "+std::to_string(saveFiles.size())+" "+std::string(tr("USED"));
-        text(count,596-font.width(count,12),43,12,muted);
-        fill(25,96,590,1,edge);
-
-        constexpr int listX=42,listY=110,listW=252,rowH=50,pitch=59;
-        for(unsigned i=0;i<saveFiles.size();++i){
-            const auto& file=saveFiles[i];const bool selected=int(i)==saveSelected;
-            const int y=listY+int(i)*pitch;
-            fill(listX,y,listW,rowH,selected?raised:panel);
-            frame(listX,y,listW,rowH,selected?red:edge);
-            text(number(i+1),listX+13,float(y+13),20,selected?white:muted);
-            if(file.used&&paintSaveName&&std::any_of(file.name.begin(),file.name.end(),[](unsigned char c){return c>=128;}))
-                paintSaveName(pixels,width,height,file.name,listX+50,float(y+9),20,listW-64);
-            else text(file.used?file.name:tr("NEW DRIVER"),listX+50,float(y+5),20,file.used?white:muted,listW-64);
-            text(file.used?file.car:tr("EMPTY SLOT"),listX+51,float(y+30),11,muted,listW-65);
-        }
-
-        fill(310,110,288,316,panel);
-        text(chosen.used?tr("LAST USED CAR"):std::string(tr("FILE"))+" "+number(unsigned(saveSelected+1)),326,119,10,muted);
-        if(chosen.used){
-            text(chosen.car,326,135,21,white,256);
-            text(chosen.grade,326,163,11,muted,256);
-            const auto& box=saveCarViewport;
-            fill(box[0]-1,box[1]-1,box[2]+2,box[3]+2,ink);
-            frame(box[0]-1,box[1]-1,box[2]+2,box[3]+2,edge);
-            if(!saveFileCarLive)text(tr("CAR PREVIEW"),392,235,12,muted);
-            text(tr("PLAY TIME"),326,saveActionsOpen?312:317,10,muted);
-            text(formatPlayTime(chosen.playedSeconds),326,saveActionsOpen?325:332,saveActionsOpen?17:20,white,155);
-            fill(498,saveActionsOpen?312:320,1,saveActionsOpen?29:35,edge);
-            text(tr("LEVEL"),516,saveActionsOpen?312:317,10,muted);
-            text(chosen.level?std::to_string(chosen.level):"--",516,saveActionsOpen?325:332,saveActionsOpen?17:20,white,66);
-            if(!saveActionsOpen)fill(326,366,256,1,edge);
-            text(tr("LAST PLAYED"),326,saveActionsOpen?348:377,10,muted);
-            const auto date=chosen.lastPlayed.empty()?std::string("----/--/--"):chosen.lastPlayed;
-            text(date,582-font.width(date,12),saveActionsOpen?346:374,12,white);
-            if(saveActionsOpen){
-                for(int action=0;action<2;++action){
-                    const int x=326+action*133;const bool selected=saveActionSelected==action;
-                    fill(x,365,123,30,selected?raised:panel);frame(x,365,123,30,selected?red:edge);
-                    const std::string_view label=action==0?tr("CONTINUE"):tr("CHANGE CAR");
-                    text(label,x+(123-font.width(label,13))*.5f,373,13,white);
-                }
-                {
-                    const int x=326;const bool selected=saveActionSelected==2;
-                    fill(x,399,123,26,selected?raised:panel);frame(x,399,123,26,selected?red:edge);
-                    const auto label=tr("DELETE SAVE");
-                    text(label,x+(123-font.width(label,12))*.5f,406,12,white);
-                }
-            }
-        }else{
-            frame(433,196,42,42,edge);fill(443,216,22,2,muted);fill(453,206,2,22,muted);
-            text(tr("NEW DRIVER"),380,258,22,white);
-            text(tr("EMPTY SLOT"),419,291,11,muted);
-        }
-        fill(42,440,556,1,edge);
-        float x=43;
-        for(const auto& [keyName,action]:std::initializer_list<std::pair<const char*,const char*>>{
-                {"ARROWS / STEERING","SELECT"},{"ACCEL.","CONFIRM"},{"BRAKE","BACK"}}){
-            text(tr(keyName),x,451,11,white);x+=font.width(tr(keyName),11)+7;
-            text(tr(action),x,451,11,muted);x+=font.width(tr(action),11)+25;
-        }
-        if(saveDeleteOpen){
-            fill(154,162,332,166,ink);frame(154,162,332,166,red);
-            text(tr("ARE YOU SURE?"),320-font.width(tr("ARE YOU SURE?"),25)*.5f,186,25,white);
-            const auto label=std::string(tr("DELETE SAVE"))+" "+number(unsigned(saveSelected+1));
-            text(label,320-font.width(label,12)*.5f,224,12,muted);
-            if(saveDeleteFailed)text(tr("COULD NOT DELETE SAVE"),320-font.width(tr("COULD NOT DELETE SAVE"),10)*.5f,249,10,red);
-            for(int choice=0;choice<2;++choice){
-                const int buttonX=180+choice*152;const bool selected=saveDeleteSelected==choice;
-                fill(buttonX,270,128,36,selected?raised:panel);frame(buttonX,270,128,36,selected?red:edge);
-                const std::string_view label=choice==0?tr("NO"):tr("YES");
-                text(label,buttonX+(128-font.width(label,17))*.5f,280,17,white);
-            }
-        }
-        return pixels;
-    }
+    if(stage==FrontendStage::SaveSelect)return paintSaves();
     if(stage==FrontendStage::Name){
         const std::vector<int> key{int(stage),int(nameState.frame572)};
         if(key==previousKey)return pixels;previousKey=key;++canvasRevision;
@@ -1591,10 +1551,11 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
     if(stage==FrontendStage::Mode) {
         original::selectOriginalGameMode(modeState,gameMode);
         original::setOriginalModeConfirmation(modeState,modeConfirmationPhase);
-        const std::vector<std::uint32_t> modeKey={std::uint32_t(modeState.selected),std::bit_cast<std::uint32_t>(modeState.confirmationPhase),std::min(modeState.selectedFrames,6u),modeState.confirmationPhase>0?(modeState.selectedFrames&6u):0u,modeTransition.pointsWarning520,modeTransition.cardWarning528};
+        modeState.extraTile=garageTile&&garageOffered&&garageAvailable()?storyTile||moreTile?2:1:0;
+        const std::vector<std::uint32_t> modeKey={std::uint32_t(garageOffered),std::uint32_t(moreTile),std::uint32_t(modeState.extraTile),std::uint32_t(modeState.selected),std::bit_cast<std::uint32_t>(modeState.confirmationPhase),std::min(modeState.selectedFrames,6u),modeState.confirmationPhase>0?(modeState.selectedFrames&6u):0u,modeTransition.pointsWarning520,modeTransition.cardWarning528};
         if(modeKey!=previousModePaintKey){++canvasRevision;previousModePaintKey=modeKey;}
         previousKey.clear();previousMotionKey.clear();
-        return modeMenu.paint(width,height,modeState,original::originalModeWarningChunks(modeTransition));
+        return paintGarageTile(modeMenu.paint(width,height,modeState,original::originalModeWarningChunks(modeTransition)));
     }
     if(stage==FrontendStage::Rival){
         std::vector<int> key={width,height,course,rivalChoice,int(battleProfile.u(1180)),int(battleProfile.u(8)),int(battleProfile.u(12))};
@@ -1618,8 +1579,9 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
     }
     const bool courseRecords=gameMode==original::OriginalGameMode::TimeAttack &&
         (stage==FrontendStage::Course||stage==FrontendStage::Route||stage==FrontendStage::Weather||stage==FrontendStage::Time);
-    if(stage==FrontendStage::Course){key.push_back(int(modsFocus));key.push_back(firstModRow);key.push_back(int(installedModCourses.size()));key.push_back(customMenuLanguage());}
-    if(courseRecords&&carouselChoice()!=modsTab){
+    if(stage==FrontendStage::Course){key.push_back(int(modsFocus));key.push_back(firstModRow);key.push_back(int(installedModCourses.size()));key.push_back(customMenuLanguage());key.push_back(addedLanguage());}
+    if(carouselChoice()==passTab){key.push_back(passTab);for(const auto& board:passBoards)key.push_back(board.empty()?0:int(board[0].ticks));}
+    else if(courseRecords&&carouselChoice()!=modsTab){
         for(auto time:courseRecordTimes())key.push_back(std::bit_cast<std::int32_t>(time));
         for(auto recordCar:courseRecordCars())key.push_back(int(recordCar));
     }
@@ -1673,6 +1635,7 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
             draw("v3sK00common",83,width,height);
             draw("v3sK01course",26,width,height);
             draw("v3sK01course",14,width,height);
+            if(carouselChoice()==passTab){drawPassPreview(width,height);break;}
             if(carouselChoice()==modsTab){
                 menuRect(pixels,width,height,40,202,560,206,menuInk);
                 menuBorder(pixels,width,height,40,202,560,206,menuAccent);
@@ -1695,10 +1658,12 @@ const std::vector<std::uint32_t>& Frontend::paintOriginalCanvas() {
             break;
         case FrontendStage::Title: break;
         case FrontendStage::Rival: break;
+        case FrontendStage::Garage: break;
+        case FrontendStage::Story: case FrontendStage::Passes: case FrontendStage::Replays: break;
         case FrontendStage::Mode: break; // Separate original mode composition above.
         }
     }
-    if(courseRecords&&carouselChoice()!=modsTab)drawCourseRecords(width,height);
+    if(courseRecords&&carouselChoice()!=modsTab&&carouselChoice()!=passTab)drawCourseRecords(width,height);
     staticPixels=pixels;unityUiCopy(staticPixels.data(),pixels.data(),width,height);
     previousKey=key;
     }

@@ -1,4 +1,5 @@
 #pragma once
+#include "shared_rims.h"
 #include "original_tuning_preview_state.h"
 #include "original_result_tuning_visit.h"
 #include "original_car_material_rebuild.h"
@@ -27,6 +28,8 @@ public:
     const OriginalCarAppearanceConfig& appearance()const{return input_.appearance;}
     OriginalShowroomLighting lighting;
     Vec3 eye{0,0,0},target{0,0,-1};
+    // The garage shows its own room behind the car: no white studio, no mirror floor.
+    bool ownRoom=true;
     static constexpr float verticalFieldOfView=pi/4,aspect=4.f/3.f;
     static constexpr float nearClip=.01f,farClip=10000.f;
 private:
@@ -37,6 +40,7 @@ private:
     OriginalCarParts parts_;
     OriginalCarRenderContext context_;
     std::optional<OriginalCarMaterialRebuild> materials_;
+    std::filesystem::path root_;SharedParts shownParts_;
     OriginalTuningPreviewState state_,visible_;
     unsigned carId_=~0u,weather_=0;
     std::uint64_t textureRevision_=0;

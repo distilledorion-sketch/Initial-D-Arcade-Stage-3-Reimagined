@@ -11,6 +11,8 @@
 #include "original_attract.h"
 #include "original_gasstand_attract.h"
 #include "menu_font.h"
+#include "story.h"
+#include "story_hud.h"
 #include "original_attract_cards.h"
 #include "original_demo_data.h"
 #include "original_demo_overlays.h"
@@ -33,11 +35,15 @@
 #include <vector>
 
 namespace idas3 {
-enum class FrontendStage { Title, SaveSelect, Make, Car, Transmission, Mode, Course, Route, Weather, Time, Rival, Name, TuningCourse, SavedData };
+enum class FrontendStage { Title, SaveSelect, Make, Car, Transmission, Mode, Course, Route, Weather, Time, Rival, Name, TuningCourse, SavedData, Garage, Story, Passes, Replays };
 
 // Original artwork and authored mesh chunks with native selection/navigation.
 // Car-strip transforms and confirmation shrink use original 1B5880/1B5B40
 // and 12EA64. Native input/navigation owns the remaining stage lifecycle.
+// Pictures in story/story.idastex (Tools/special-stage/art.py).
+enum StoryArt { StoryHead=0,StoryDetails=1,StoryMap=4,StoryMeterFrame=7,StoryMeterBar=8,StoryMeterDial=9,
+    StoryResultTime=11,StoryResultBattle=12,StoryResultWater=13,StoryRankS=14,StoryResultClear=19,StoryResultFailed=20,StoryResultDigits=21,
+    StoryThrillFrame=38,StoryTapeFrame=41,StoryJoyFrame=44,StoryRoadMaps=47,StoryGripFrame=55,StoryTileBurning=56,StoryDim=57,StoryArtCount=58 }; // 10 is unused. StoryDim: its own tile, unchosen. // Each meter: frame, bar, dial.
 class Frontend {
 public:
     struct AttractAudioEvent {unsigned child=0,sourceFrame=0;bool finished=false,startAccepted=false;};
@@ -76,11 +82,6 @@ public:
         unsigned level=0; // Exact battle level used by aura; zero means unavailable.
     };
     std::array<SaveFileSummary,5> saveFiles{};
-    // Set while the host is drawing the highlighted file's own car into the
-    // panel's box; the box is then left clear for it.
-    bool saveFileCarLive=false;
-    // Shared by the menu backing and live showroom camera, in canvas pixels.
-    static constexpr std::array<int,4> saveCarViewport{326,181,256,126};
     // Non-ASCII driver names use the recovered alphabet rather than the UI face.
     std::function<void(std::span<std::uint32_t>,int,int,const std::string&,float,float,float,float)> paintSaveName;
     MenuFont menuFont;
@@ -91,12 +92,13 @@ public:
     std::array<std::uint32_t,3> courseRecordTimes()const;
     std::array<unsigned,3> courseRecordCars()const;
     int saveSelected=0;
-    bool saveActionsEnabled=true,saveActionsOpen=false;
-    int saveActionSelected=0;
+    bool saveDeleteEnabled=true;
     bool saveDeleteOpen=false,saveDeleteFailed=false;
     int saveDeleteSelected=0; // No is always the initial choice; Yes requires navigation.
     int saveDeleteRequested=-1;
     bool changingSavedCar=false,savedDriverSelected=false;
+    bool requestSaveDelete(); // Opens the question for a used slot.
+    void cancelSaveChoice(){carConfirmationFrame=-1;} // The host could not open it.
     bool clickSaveMenu(float x,float y);
     bool hoverSaveMenu(float x,float y);
     void finishSaveDeletion(bool success);
@@ -104,16 +106,20 @@ public:
     // Set once when a file is confirmed; the host decides whether that means
     // a fresh setup or straight to the mode menu.
     bool takeSaveFileChosen(){const bool result=saveFileChosen;saveFileChosen=false;return result;}
-    bool takeSaveCarChangeRequested(){const bool result=saveCarChangeRequested;saveCarChangeRequested=false;return result;}
     bool takeSaveCarPreviewReset(){const bool result=saveCarPreviewReset;saveCarPreviewReset=false;return result;}
     int rivalChoice=0;
     original::OriginalBuntaEligibility buntaEligibility()const {return original::originalBuntaEligibility(battleProfile);}
-    bool unsupportedModeSelected()const {return stage==FrontendStage::Mode && gameMode==original::OriginalGameMode::BuntaChallenge && buntaEligibility()!=original::OriginalBuntaEligibility::Eligible;}
+    bool unsupportedModeSelected()const {return stage==FrontendStage::Mode && !garageTile && gameMode==original::OriginalGameMode::BuntaChallenge && buntaEligibility()!=original::OriginalBuntaEligibility::Eligible;}
     static constexpr int hakoneCourse=9,sadamineCourse=10,ennaCourse=11;
     static bool isImportedCourse(int value){return isImportedCourseId(value);}
     void enableHakoneCourse(const std::filesystem::path& root,int id=hakoneCourse);
     // This token belongs to the carousel only. The race always uses a real course ID.
-    static constexpr int modsTab=-1;
+    static constexpr int modsTab=-1,passTab=-2; // Rows of the course selector that are not one road.
+    bool passOffered=false; // A save is in use.
+    bool passTile=false;                        // Time Attack's Four Passes is chosen there; course keeps the road before it.
+    bool passesOffered()const;                  // It needs a save, and its art.
+    void drawPassTile(int width,int height,float x,float y,float scale);
+    void drawPassPreview(int width,int height);
     std::vector<int> courseChoices()const;
     bool coursePointerActive()const;
     bool scrollModsAt(float x,float y,int delta);
@@ -156,11 +162,74 @@ public:
     // Distinct from name commit: emitted once only after the source name child
     // exits. The host saves the final profile before marking native setup done.
     bool takeDriverSetupCompleted(){const bool result=driverSetupCompleted;driverSetupCompleted=false;return result;}
+    // Garage, opened from Mode with VIEW CHANGE. The host lists the open
+    // save's cars, carries out each request and owns every write.
+    enum class GaragePage { Menu, Select, Tuning, Delete, Confirm, Parts, PartConfirm };
+    enum class GarageRequest { None, SelectCar, CarChosen, TuneUp, BuyPart, NewCar, DeleteCar };
+    GaragePage garagePage=GaragePage::Menu;
+    bool garageOffered=false,garageExterior=false,garageYes=false;
+    bool garageTile=false; // The fourth choice on Select Game Mode.
+    // ---- Story (story_page.inl) ----
+    bool storyTile=false; // The fifth choice. garageTile is set with it: both sit below the arcade's three.
+    StoryChapter story;
+    int storyChosen=0,storyRequest=-1;unsigned storyCleared=0;std::array<std::uint8_t,32> storyRanks{};StoryWords storyNote;
+    bool storyAvailable();
+    // ---- The four-pass run and the replays (extra_page.inl) ----
+    int moreTile=0; // The sixth choice: 1 replays. garageTile is set with it. Four Passes is in Time Attack's course selector.
+    struct PassBest{std::uint32_t ticks=0;int car=-1;};static constexpr std::size_t passBoardRows=5;
+    struct ReplayRow{std::string path,player,opponent,date;int condition=0,weather=0,night=0,car=-1,manual=0,mode=0,opponentCar=-1;std::uint32_t ticks=0;};
+    int passChosen=0,passRequest=-1,replayChosen=0,replayRequest=-1,moreNoteFrames=0;std::array<std::vector<PassBest>,2> passBoards;int passNew=-1;std::vector<ReplayRow> replayRows;StoryWords moreNote;
+    bool moreAvailable(); // Needs nothing of the story: that comes from the player's own Special Stage disc.
+    static std::string passTime(std::uint32_t ticks);static std::string passCar(int car);
+    // The added pages: Japanese on the Japanese disc or with Japanese custom menus.
+    static int addedLanguage(){return originalUiLanguage()==1?1:customMenuLanguage();}
+    bool storyJapanese()const{return addedLanguage()==1;}
+    const MenuFont& storyFont()const{return storyJapanese()?storyFontJapanese:menuFont;}
+    const StoryHud& storyRaceHud()const{return storyDisplay;} // story/hud.idastex; not ready when an older story folder lacks it.
+    const NativeTextureBank& storyArt()const{return storyArts[storyJapanese()?1:0];}
+    std::array<bool,2> garageCanFit{}; // Tune Up, Exterior.
+    bool garageNewCar=false,garageCourse=false; // Visits that return to the garage.
+    int garageItem=1,garageCar=0;
+    unsigned garageCurrent=0;
+    std::vector<unsigned> garageCars;
+    // Tuning > Exterior. The host lists what the current car can wear, by kind:
+    // hood, mirrors, spoiler, muffler, wheels, sticker. An empty kind is grey.
+    struct GaragePart { unsigned index=0,slot=0,value=0,price=0; int logo=-1,type=-1; bool fitted=false,removes=false; unsigned step=0; std::string name; unsigned rim=0; std::string from; unsigned spoiler=0; }; // Price 0 is free and not asked about.
+    static constexpr int garageKinds=6;
+    std::array<std::vector<GaragePart>,garageKinds> garageParts;
+    bool garageRoof=false;     // The first kind is a roof on this car.
+    bool garagePartsOpen=false; // Sold only after the first set of tune ups.
+    unsigned garageBalance=0;
+    int garageKind=-1,garagePart=0;
+    bool choosingGaragePart()const{return stage==FrontendStage::Garage&&garagePage==GaragePage::Parts;}
+    const GaragePart* garageShownPart()const{
+        if(stage!=FrontendStage::Garage||(garagePage!=GaragePage::Parts&&garagePage!=GaragePage::PartConfirm)||garageKind<0)return nullptr;
+        const auto& list=garageParts[std::size_t(garageKind)];
+        return garagePart>=0&&garagePart<int(list.size())?&list[std::size_t(garagePart)]:nullptr;
+    }
+    std::string garageNote,garageCarName,garagePoints;
+    std::array<std::string,2> garageInfo; // Tune Up, Exterior.
+    bool garageAvailable();
+    // As addedLanguage, when its pictures are installed.
+    bool garageJapanese()const{return garageJapaneseReady&&addedLanguage()==1;}
+    std::string garageWords(std::string_view english)const;
+    bool openGarage();
+    void openGaragePage(GaragePage page);
+    int garageShownCar()const;
+    bool choosingGarageColor()const{return stage==FrontendStage::Garage&&garagePage==GaragePage::Select;}
+    // Select a Car's gear screen. It returns to the garage either way.
+    void selectGarageTransmission();
+    bool garageTransmissionOpen()const{return garageTransmission&&stage==FrontendStage::Transmission;}
+    GarageRequest takeGarageRequest(){const auto result=garageRequest;garageRequest=GarageRequest::None;return result;}
+    const std::vector<std::uint32_t>& paintGarageQuestion();
+    void fadeInGarage(){carFrame=0;}
+    // The menus' own showroom picture, for the shop when the garage opened it.
+    void paintGarageRoom(std::vector<std::uint32_t>& target,int width,int height);
     bool back();
     bool confirm();
     bool takeStartRequest(){const bool result=startRequested;startRequested=false;return result;}
     bool saveFileChosen=false;
-    bool saveCarChangeRequested=false;
+    bool saveFadeIn=false;
     bool saveCarPreviewReset=false;
     bool showingGasstand()const{return stage==FrontendStage::Title&&attractChildId==11;}
     void paintMenuMargins(std::span<std::uint32_t> target,int width,int height)const;
@@ -193,7 +262,7 @@ public:
     void paintAttractPrompts(std::span<std::uint32_t>,int width,int height)const;
     void paintLiveAttract(const std::string& name,int level,int announce);
     unsigned attractScript()const{return gasstand.state().script;}
-    bool confirmationInProgress()const{return carConfirmationFrame>=0 || (stage==FrontendStage::Name&&nameState.phase588>=2) || (stage==FrontendStage::TuningCourse&&tuningCourseMenu.phase464>=2) || (stage==FrontendStage::Title&&(titleConfirmPending||attractExit.pendingFrames348));}
+    bool confirmationInProgress()const{return carConfirmationFrame>=0 || garageBackFrame>=0 || (stage==FrontendStage::Name&&nameState.phase588>=2) || (stage==FrontendStage::TuningCourse&&tuningCourseMenu.phase464>=2) || (stage==FrontendStage::Title&&(titleConfirmPending||attractExit.pendingFrames348));}
     bool inputReady()const{return !confirmationInProgress() &&
         (stage!=FrontendStage::SavedData || (savedData_&&savedData_->ready())) &&
         (stage!=FrontendStage::Make || (observedStage==stage&&stageInitialized&&makerTransition.phase448==1)) &&
@@ -206,6 +275,7 @@ public:
         stage==FrontendStage::SavedData&&savedData_?savedData_->fadeArgb():
         stage==FrontendStage::Make&&makerTransition.overlayEnabled460?original::originalMakerFadeArgb(makerTransition):
         stage==FrontendStage::Car&&carTransition.overlayEnabled472?original::originalCarMenuFadeArgb(carTransition):
+        garageTransmissionOpen()&&garageBackFrame>=0?garageFadeArgb():
         stage==FrontendStage::Transmission&&transmissionTransition.overlayEnabled464?original::originalTransmissionMenuFadeArgb(transmissionTransition):
         stage==FrontendStage::Name&&nameState.fadeEnabled584?original::originalNameEntryFadeArgb(nameState):
         stage==FrontendStage::TuningCourse&&tuningCourseMenu.fadeEnabled480?original::originalTuningCourseFadeArgb(tuningCourseMenu):
@@ -215,6 +285,63 @@ public:
     static int carImageChunk(int originalCarId);
     static std::vector<int> carsForMake(int makeIndex);
 private:
+    bool storyChecked=false,storyReady=false;
+    std::array<NativeTextureBank,2> storyArts;StoryHud storyDisplay;
+    MenuFont storyFontJapanese;
+    bool openStory();
+    bool moreChecked=false,moreReady=false;
+    std::array<NativeTextureBank,2> moreArts;
+    bool morePage()const{return stage==FrontendStage::Passes||stage==FrontendStage::Replays;}
+    void drawMoreArt(std::vector<std::uint32_t>& target,int index,float x,float y,float opacity=1);
+    void paintMoreTile();
+    void changeMore(int delta);
+    void confirmMore();
+    bool advanceMorePage();
+    const std::vector<std::uint32_t>& paintMore();
+    void changeStory(int delta);
+    bool storyOpen(int index)const;
+    void confirmStory();
+    bool advanceStoryPage();
+    const std::vector<std::uint32_t>& paintStory();
+    void drawStoryArt(std::vector<std::uint32_t>& target,int index,float x,float y,float scale=1,float opacity=1);
+    float drawStoryText(std::vector<std::uint32_t>& target,std::string_view text,float x,float y,float size,float room,std::uint32_t color);
+    GarageRequest garageRequest=GarageRequest::None;
+    NativeTextureBank garageArt,garageArtJapanese;
+    MenuFont garageFontJapanese;
+    bool garageArtChecked=false,garageArtReady=false,garageJapaneseReady=false;
+    const MenuFont& garageFont()const{return garageJapanese()?garageFontJapanese:menuFont;}
+
+    std::vector<std::uint32_t> garageQuestion,garageModeCanvas;
+    std::vector<int> garageQuestionKey;
+    void changeGarage(int delta);
+    void selectGarageKind(int kind);
+    void changeGaragePart(int delta);
+    void drawGarageParts();
+    int garagePaint=-1; // Chosen in Select a Car but not saved yet.
+    bool garageTransmission=false;
+    unsigned savedColor()const;
+    void backGarage();
+    void confirmGarage();
+    void finishGarageConfirm();
+    bool advanceGarage();
+    const std::vector<std::uint32_t>& paintGarage();
+    int garageBackFrame=-1;
+    // These pages are drawn straight on the moving logo pattern.
+    bool movingPage()const{return stage==FrontendStage::SaveSelect||stage==FrontendStage::Story||morePage()||(stage==FrontendStage::Garage&&garagePage==GaragePage::Menu);}
+    void beginMovingPage();
+    const std::vector<std::uint32_t>& paintSaves();
+    void chooseGarageTile();
+    void changeMode(int delta);
+    bool advanceGarageTile();
+    // Glow and burning letters go out together for two frames in eight, as the arcade's three do.
+    bool modeTileLit()const{return modeConfirmationPhase<.009999999776482582f||modeConfirmationPhase>.5f||(modeState.selectedFrames&6u);}
+    float modeTileBurns()const{return modeConfirmationPhase>0&&modeTileLit()?std::min(2.f-2.f*modeConfirmationPhase,1.f):0.f;}
+    std::uint32_t garageFadeArgb()const;
+    bool garageTileLit()const{return carConfirmationFrame<0||(carConfirmationFrame&6);}
+    const std::vector<std::uint32_t>& paintGarageTile(const std::vector<std::uint32_t>& mode);
+    void drawGarageArt(std::vector<std::uint32_t>& target,int index,float x,float y,float opacity=1);
+    void drawGarageCentered(std::vector<std::uint32_t>& target,int index,float x,float y);
+    void drawGarageText(std::vector<std::uint32_t>& target,std::string_view text,float x,float y,float size,float maxWidth);
     std::uint32_t choiceFadeArgb()const;
     std::map<int,NativeTextureBank> importedArtworks;
     static constexpr int visibleModRows=9;

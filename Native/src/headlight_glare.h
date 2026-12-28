@@ -75,6 +75,36 @@ public:
             }++submitted;
         }return submitted;
     }
+    // 0D36A0/0D3B80: looking almost straight into a lamp from close by lays a
+    // white sheet over the picture. Returns its opacity, 0..143.
+    unsigned whiteout(unsigned car,Vec3 body,float yaw,float pitch,float roll,bool lightsOn,float opening,
+            Vec3 eye,Vec3 target,const Vec3* carBetween)const{
+        if(!lightsOn||opening<=0||car>=cars_.size())return 0;
+        const auto rotate=[&](Vec3 p){
+            const float cr=std::cos(roll),sr=std::sin(roll),cp=std::cos(pitch),sp=std::sin(pitch);
+            const Vec3 r{cr*p.x-sr*p.y,sr*p.x+cr*p.y,p.z};
+            return right(yaw)*r.x+Vec3{0,cp*r.y-sp*r.z,0}+forward(yaw)*(sp*r.y+cp*r.z);
+        };
+        const auto ahead=rotate({0,0,1});int white=0;const auto& lamps=cars_[car];
+        for(unsigned i=0;i<lamps.count;++i){
+            const auto lamp=body+rotate(lamps.positions[i]),toEye=eye-lamp;const float distance=length(toEye);
+            if(distance<.01f||distance>=60.f||dot(lamp-eye,target-eye)<=0)continue;
+            if(carBetween){const auto side=cross(*carBetween-eye,toEye);if(dot(side,side)<2.25f*distance*distance)continue;}
+            const float facing=dot(ahead,toEye)*(1.f/distance);if(facing<=0)continue;
+            const float square=facing*facing,brightness=square*square*square*255.f;
+            if(brightness>230.f)white=std::min(143,white+int((brightness-230.f)*5.f*(1.5f-.025f*distance)));
+        }
+        return unsigned(white);
+    }
+    static void appendWhiteout(Mesh& mesh,unsigned opacity,Vec3 eye,Vec3 target,Vec3 cameraUp){
+        if(!opacity)return;
+        const auto view=normalized(target-eye),across=normalized(cross(view,cameraUp)),up=normalized(cross(across,view));
+        constexpr unsigned tsp=(4u<<29)|(5u<<26)|(1u<<20)|(2u<<22),isp=(6u<<29)|(1u<<26),pcw=(2u<<24)|2u;
+        mesh.beginRange(0xffffffffu,tsp,pcw,isp,0,true,true,0,false,std::nullopt,false,1);
+        const auto at=[&](float x,float y){mesh.vertices.push_back({eye+view*.6f+across*(x*3.f)+up*(y*3.f),-view,
+            {1,1,1,float(opacity)/255.f},0,0});++mesh.ranges.back().count;};
+        at(-1,-1);at(1,-1);at(-1,1);at(-1,1);at(1,-1);at(1,1);
+    }
 private:
     struct Car {unsigned count=0,style=0;std::array<Vec3,4> positions{};};
     std::array<Car,35> cars_{};

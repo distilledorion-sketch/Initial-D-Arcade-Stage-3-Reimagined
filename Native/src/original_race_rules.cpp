@@ -118,7 +118,7 @@ void OriginalRaceRules::resetBunta(const std::filesystem::path& root,OriginalTim
 }
 void OriginalRaceRules::resetImported(std::vector<OriginalRacePoint> center,std::vector<OriginalRacePoint> left,
     std::vector<OriginalRacePoint> right,bool reverse,const OriginalRaceRuleRow& row,
-    std::int32_t initialSeconds,std::array<std::int32_t,6> bonuses,OriginalRacePoint position){
+    std::int32_t initialSeconds,std::array<std::int32_t,6> bonuses,OriginalRacePoint position,bool battle){
     if(center.size()<21||center.size()!=left.size()||left.size()!=right.size()||initialSeconds<=0||initialSeconds>999)
         throw std::invalid_argument("Invalid imported race data");
     const int period=int(center.size())-1;
@@ -127,9 +127,9 @@ void OriginalRaceRules::resetImported(std::vector<OriginalRacePoint> center,std:
     if(row.startIndex<0||row.goalIndex<=0||(circuit?row.startIndex>=period:row.startIndex+row.goalIndex>=period))throw std::invalid_argument("Imported race gates outside path");
     for(const auto* stream:{&center,&left,&right})for(auto p:*stream)for(float f:p)if(!std::isfinite(f))throw std::invalid_argument("Invalid imported path point");
     for(auto bonus:bonuses)if(bonus<0||bonus>999)throw std::invalid_argument("Invalid imported time extension");
-    setup_={unsigned(reverse),2,0};legend_=battle_=false;imported_=true;importedBonuses_=bonuses;enemy_=0;
+    setup_={unsigned(reverse),2,0};legend_=false;battle_=battle;imported_=true;importedBonuses_=bonuses;enemy_=0;
     row_=row;period_=period;center_=std::move(center);left_=std::move(left);right_=std::move(right);state_={};
-    state_.previousCoordinate={row.startIndex,0};state_.previousPosition=position;state_.remaining.value=unsigned(initialSeconds)*6000;
+    state_.previousCoordinate=state_.previousRivalCoordinate={row.startIndex,0};state_.previousPosition=position;state_.remaining.value=unsigned(initialSeconds)*6000;
 }
 void OriginalRaceRules::start(){if(period_<=0)throw std::logic_error("Race rules are not loaded");if(state_.phase==OriginalRacePhase::Ready)state_.phase=OriginalRacePhase::Running;}
 bool OriginalRaceRules::retire(){

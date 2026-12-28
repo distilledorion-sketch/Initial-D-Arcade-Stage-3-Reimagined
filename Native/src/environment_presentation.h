@@ -122,6 +122,7 @@ public:
             }++count;
         }return count;
     }
+    const NativeModel& leafModel()const{return leafModel_;}
     const auto& leaves()const{return leaves_;}
     unsigned leafCount()const{unsigned count=0;for(const auto& p:leaves_)count+=p.frames!=0;return count;}
 private:

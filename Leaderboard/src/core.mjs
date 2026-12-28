@@ -1,5 +1,8 @@
 export const COURSES=['Myogi','Usui','Akagi','Akina','Happogahara','Irohazaka','Shomaru','Tsuchisaka','Akina Snow','Hakone','Sadamine','Enna Skyline','Myogi (Special Stage)','Usui (Special Stage)','Momiji Line','Tsubaki Line','Gunsai','Odawara'];
-export const REQUIRED_CLIENT_BUILD='0.3.95-community-replays.56';
+// The number that release 1.00 reports with a time. It keeps the old form: the handling-reset guard for Odawara
+// (migration 0011) refuses every other one.
+export const REQUIRED_CLIENT_BUILD='0.3.95-community-replays.73';
+export const REQUIRED_RELEASE='1.00';
 export function supportedBuild(build,required=REQUIRED_CLIENT_BUILD){
  return typeof required==='string'&&/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-[a-z][a-z0-9-]*\.(0|[1-9]\d*)$/.test(required)&&build===required;
 }

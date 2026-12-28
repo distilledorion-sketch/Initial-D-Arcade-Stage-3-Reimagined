@@ -14,7 +14,13 @@
 #include <stdexcept>
 
 namespace idas3 {
+bool UnitySceneCapture::updateTexture(std::uint32_t index,std::span<const std::uint32_t> argb){
+    if(index>=images_.size()||images_[index].argb.size()!=argb.size())return false;
+    std::copy(argb.begin(),argb.end(),images_[index].argb.begin());
+    movingTexture_=index;++movingRevision_;return true;
+}
 void UnitySceneCapture::loadTextures(const NativeTextureBank& bank,bool append){
+    movingTexture_=0xffffffffu;
     if(!append)images_.clear();
     for(unsigned i=0;i<bank.size();++i){serviceLoadKeepAlive();images_.push_back(bank.at(i));}
     textures_.clear();textures_.reserve(images_.size());
@@ -107,7 +113,7 @@ void UnitySceneCapture::capture(const Renderer& r,const Mesh& mesh,Vec3 eye,Vec3
         auto set=[&](unsigned row,float x,float y,float z,float w){data[row*4]=x;data[row*4+1]=y;data[row*4+2]=z;data[row*4+3]=w;};
         set(4,e.x,e.y,e.z,1);set(5,sky.r,sky.g,sky.b,night?1.f:0.f);
         set(6,r.vehiclePosition.x,r.vehiclePosition.y+.6f,r.vehiclePosition.z,float(r.vehicleLights));
-        set(7,r.vehicleForward.x,r.vehicleForward.y,r.vehicleForward.z,float(night&&r.supplementalCourseLampLighting));
+        set(7,r.vehicleForward.x,r.vehicleForward.y,r.vehicleForward.z,night&&r.supplementalCourseLampLighting?float(1+r.headlampsOn):0.f);
         set(8,right.x,right.y,right.z,0);set(9,up.x,up.y,up.z,mesh.rearBumperDistance);
         set(12,r.opponentPosition.x,r.opponentPosition.y+.6f,r.opponentPosition.z,float(r.opponentLights));set(13,r.opponentForward.x,r.opponentForward.y,r.opponentForward.z,mesh.unlitRivalDistance);
         if(showroom){const auto& p=showroom->parameters;set(10,p.directionToLight.x,p.directionToLight.y,p.directionToLight.z,1);set(11,p.ambientBase,p.diffuseSpecularFactor,0,0);set(22,p.color.x,p.color.y,p.color.z,1);}

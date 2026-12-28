@@ -98,6 +98,25 @@ int main(int argc,char** argv){try{
         for(unsigned cycle=0;cycle<3;++cycle){a.apply({Op::Control,0,0x1200a0});a.apply({Op::Unload,0});start(a,0);Metrics restarted;for(unsigned i=0;i<44100*2;++i)restarted.add(a.renderFrame());check(restarted.hash==initial.hash,"Returning/restarting changed original music output");}
         a.reset();check(a.statistics().samples==0&&!a.playing()&&!a.activeVoices(),"Playback reset retains state");
     }
+    {
+        // SELECT's channel3 synth slides from its previous key. These pitch
+        // words were written by the original ARM driver running this score.
+        struct Slide{unsigned tick,key;std::vector<unsigned> pitches;};
+        const std::vector<Slide> arcade{
+            {4807,56,{0,31666,31593,31521,31453,31386,31323,31321}},
+            {4903,57,{31321,31336,31353,31368,31384,31400,31417,31418}},
+            {4999,61,{31418,31485,31555,31627,31704,19,60,61}},
+            {5064,59,{61,40,20,0,31706,31666,31629}},
+            {5128,61,{31629,31666,31704,31742,20,40,60,61}}};
+        OriginalMusicPlayback p(root);start(p,1);std::vector<std::vector<unsigned>> heard(arcade.size());
+        for(unsigned frame=0;frame<(arcade.back().tick+80)*44;++frame){
+            p.renderFrame();
+            for(const auto& voice:p.liveVoices())if(voice.channel==3)for(unsigned i=0;i<arcade.size();++i)
+                if(voice.key==arcade[i].key&&frame>=arcade[i].tick*44&&frame<(arcade[i].tick+60)*44&&(heard[i].empty()||heard[i].back()!=voice.parameters.pitch))heard[i].push_back(voice.parameters.pitch);
+        }
+        for(unsigned i=0;i<arcade.size();++i)check(heard[i]==arcade[i].pitches,"SELECT synth does not slide between notes like the source driver");
+        check(p.statistics().slides>=arcade.size(),"SELECT synth slides were not counted");
+    }
     for(unsigned cue=0;cue<2;++cue){
         OriginalMusicPlayback p(root);start(p,cue);p.apply({Op::Control,cue,0xaa0,8});
         // Start occurs at sample0; first TimerB service is sample44. Source

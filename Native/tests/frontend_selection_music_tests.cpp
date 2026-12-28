@@ -39,9 +39,10 @@ int main(){try{
         // The save picker stands in for the card reader and is the first owner
         // after Start, so TYPE loads there and must carry into the maker menu:
         // picking a file services the cue, it does not reload it.
-        f.confirm();check(f.takeSaveFileChosen(),"Save file choice never reaches the host");
+        f.confirm();f.advance(24./60.);check(f.takeSaveFileChosen(),"Save file choice never reaches the host");
+        for(const auto& c:f.takeSelectionMusicCommands())check(c.operation==Op::Control,"The save screen's fade reloaded or stopped the TYPE cue");
         f.stage=FrontendStage::Make;f.advance(1./60.);const auto entry=f.takeSelectionMusicCommands();
-        check(entry.size()==1,"Entering the maker menu reloaded the TYPE cue");command(entry[0],Op::Control,0,0x4a0,109);
+        check(entry.empty()&&f.selectionMusicState().playing4,"Entering the maker menu reloaded the TYPE cue");
         f.advance(8./60.);f.takeSelectionMusicCommands();check(f.inputReady(),"Maker entry timing changed");f.confirm();f.advance(133./60.);check(f.stage==FrontendStage::Make,"Maker confirmation ended early");f.advance(1./60.);check(f.stage==FrontendStage::Car,"Maker confirmation boundary changed");check(f.takeSelectionMusicCommands().empty(),"Car reloaded the same TYPE cue");
         f.advance(8./60.);check(f.inputReady(),"Car entry timing changed");f.confirm();f.advance(163./60.);check(f.stage==FrontendStage::Car,"Car confirmation ended before164 source ticks");f.advance(1./60.);check(f.stage==FrontendStage::Transmission,"Car confirmation failed at164 source ticks");check(f.takeSelectionMusicCommands().empty(),"Transmission restarted TYPE");
         f.advance(16./60.);check(f.inputReady(),"Transmission entry timing changed");f.confirm();f.advance(141./60.);check(f.stage==FrontendStage::Transmission,"Transmission confirmation ended early");f.advance(1./60.);check(f.stage==FrontendStage::Mode,"Transmission completion boundary changed");

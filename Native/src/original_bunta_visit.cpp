@@ -44,6 +44,7 @@ void OriginalBuntaVisit::advanceImpl(OriginalBattleProfile& profile,const Input&
     // Pre-race182E20 checks skip before child Main; post182840/182B20
     // updates child first through0F0560, then handles the skip bit.
     if(setup_.beforeRace&&input.skip)skipOriginalRivalDialog(scene_.state());
+    scene_.state().viewHeld=input.viewHeld;
     if(sharedRandom)scene_.stepWithSharedRandom(profile,*sharedRandom);
     else scene_.step(profile);
     if(!setup_.beforeRace&&input.skip)skipOriginalRivalDialog(scene_.state());

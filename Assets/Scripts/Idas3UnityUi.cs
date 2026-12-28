@@ -54,6 +54,21 @@ public sealed class Idas3UnityUi : MonoBehaviour
             return CopyDrawsDirect(drawData,draws.Length)==(int)frame.drawCount &&
                 CopyVerticesDirect(vertexData,vertices.Length)==(int)frame.vertexCount;
     }
+    [DllImport("Idas3Draw", CallingConvention=CallingConvention.Cdecl)]
+    static extern unsafe void UiConvert(Vertex* from,Vertex* keep,MeshVertex* to,int count,int move,float scale,float x,float y,float* bounds);
+    // Idas3Draw.dll draws the sprites from the same corners with the same shader; Unity's mesh rests meanwhile.
+    [StructLayout(LayoutKind.Sequential)] struct QuickPiece { public IntPtr texture; public uint first,count,tsp,pcw,flags; public float opacity; public Vector4 clip,tint; }
+    [DllImport("Idas3Draw", CallingConvention=CallingConvention.Cdecl)]
+    static extern unsafe int UiSubmit(MeshVertex* corners,int from,int to,int total,QuickPiece* pieces,int count,float width,float height);
+    [DllImport("Idas3Draw", CallingConvention=CallingConvention.Cdecl)] static extern unsafe int UiGather(Draw* draws,int count,uint corners,uint textures,int withoutMeter);
+    [DllImport("Idas3Draw", CallingConvention=CallingConvention.Cdecl)] static extern unsafe int UiPieces(QuickPiece* pieces,int capacity);
+    [DllImport("Idas3Draw", CallingConvention=CallingConvention.Cdecl)] static extern void UiClose();
+    CommandBuffer restingMirror;
+    QuickPiece[] quickPieces=new QuickPiece[128]; // Never empty: a null address means "as before".
+    readonly List<IntPtr> texturePointers=new List<IntPtr>();
+    bool quickUi,quickRefused,mirrorWasResting;int quickWay=-1,restingWay=-1;
+    // The part of the vertex buffer that differs from the last picture.
+    int changedFrom,changedTo;
     struct UiChunk {
         public int first,count,key;
         public float scale,x,y;
@@ -66,7 +81,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
     internal int ReusedUiVertices { get; private set; }
     internal int ConvertedUiVertices { get; private set; }
     internal int UiGeometryChunks { get; private set; }
-    static int GeometryGroup(Draw d)=>(d.flags&8)!=0?16+(int)((d.flags>>8)&15):-1;
+    static int GeometryGroup(in Draw d)=>(d.flags&8)!=0?16+(int)((d.flags>>8)&15):-1;
     Vector2 nativeMeterOffset;
     internal Vector2 DisplayedMeterOffset=>ArcadeMeterVisible?arcadeHud.DisplayedOffset:nativeMeterOffset;
     Vector2 NativeMeterOffset(Frame frame,Idas3GameOptions.Values layout)
@@ -104,8 +119,8 @@ public sealed class Idas3UnityUi : MonoBehaviour
         // The native capture appends independent contiguous draw ranges. Keep
         // the general path if a future source publishes overlap or a gap.
         ulong extent=0;
-        for(int i=0;i<frame.drawCount;i++){
-            var d=draws[i];
+        fixed(Draw* list=draws)for(int i=0;i<frame.drawCount;i++){
+            ref Draw d=ref list[i];
             if(d.first!=extent||(ulong)d.first+d.count>frame.vertexCount){geometryChunks.Clear();return false;}
             extent+=d.count;
         }
@@ -113,14 +128,14 @@ public sealed class Idas3UnityUi : MonoBehaviour
         if(reset||priorGeometry.Length<vertices.Length){
             priorGeometry=new Vertex[vertices.Length];geometryChunks.Clear();
         }
-        HudVertexCount=0;Array.Clear(hudVisible,0,hudVisible.Length);
+        HudVertexCount=0;Array.Clear(hudVisible,0,hudVisible.Length);changedFrom=int.MaxValue;changedTo=0;bool quick=Idas3ImportedDraw.Available;
         fixed(Vertex* current=vertices)
         fixed(Vertex* previous=priorGeometry)
         fixed(MeshVertex* output=meshVertices)
         for(int at=0;at<frame.drawCount;){
-            int key=GeometryGroup(draws[at]),start=(int)draws[at].first,end=at;
+            int key=GeometryGroup(in draws[at]),start=(int)draws[at].first,end=at;
             int count=0;
-            while(end<frame.drawCount&&GeometryGroup(draws[end])==key){count+=(int)draws[end].count;end++;}
+            while(end<frame.drawCount&&GeometryGroup(in draws[end])==key){count+=(int)draws[end].count;end++;}
             bool hud=key>=16;int group=hud?key-16:0;
             float scale=hud?(layout?.HudGroupScale(group)??1f):1f;
             var pivot=hud?HudPivot(group,frame.width,frame.height):Vector2.zero;
@@ -135,7 +150,11 @@ public sealed class Idas3UnityUi : MonoBehaviour
                 float minX=float.PositiveInfinity,minY=float.PositiveInfinity,maxX=float.NegativeInfinity,maxY=float.NegativeInfinity;
                 // Write directly into the upload buffer. Scrolling minimaps on
                 // imported tracks can change thousands of vertices every frame.
-                for(int k=start;k<start+count;k++){
+                if(quick){
+                    var bounds=stackalloc float[4];
+                    UiConvert(current+start,previous+start,output+start,count,hud?1:0,scale,x,y,bounds);
+                    minX=bounds[0];minY=bounds[1];maxX=bounds[2];maxY=bounds[3];
+                }else for(int k=start;k<start+count;k++){
                     var v=current+k;
                     var dst=output+k;
                     float px=v->x,py=v->y;
@@ -149,7 +168,8 @@ public sealed class Idas3UnityUi : MonoBehaviour
                     dst->color=Color(v->argb);
                     dst->offset=v->offsetArgb==0?default:Offset(v->offsetArgb);
                 }
-                Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(previous+start,current+start,(long)count*sizeof(Vertex));
+                if(count>0){changedFrom=Math.Min(changedFrom,start);changedTo=Math.Max(changedTo,start+count);}
+                if(!quick)Unity.Collections.LowLevel.Unsafe.UnsafeUtility.MemCpy(previous+start,current+start,(long)count*sizeof(Vertex));
                 chunk=new UiChunk{first=start,count=count,key=key,scale=scale,x=x,y=y,
                     bounds=hud&&count>0?Rect.MinMaxRect(minX,minY,maxX,maxY):default,valid=true};
                 ConvertedUiVertices+=count;
@@ -166,7 +186,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
                 // Clip bounds still follow every current draw, including fades
                 // and changed masks. They are not inferred from vertex equality.
                 for(int i=at;i<end;i++){
-                    var d=draws[i];d.clip=new Vector4(d.clip.x*scale+x,d.clip.y*scale+y,d.clip.z*scale+x,d.clip.w*scale+y);draws[i]=d;
+                    ref Draw d=ref draws[i];d.clip.x=d.clip.x*scale+x;d.clip.y=d.clip.y*scale+y;d.clip.z=d.clip.z*scale+x;d.clip.w=d.clip.w*scale+y;
                 }
             }
             at=end;
@@ -251,7 +271,9 @@ public sealed class Idas3UnityUi : MonoBehaviour
         background = new CommandBuffer { name = "Original animated UI background" };
         foreground = new CommandBuffer { name = "Original animated UI foreground" };
         extras = new CommandBuffer { name = "Custom instruments and original fade" };
+        restingMirror = new CommandBuffer { name = "Last rear-view mirror" };
         backgroundCamera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, background);
+        foregroundCamera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, restingMirror);
         foregroundCamera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, foreground);
         foregroundCamera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, extras);
         mesh = new Mesh { name = "Original menu and HUD elements", indexFormat = IndexFormat.UInt32 };
@@ -335,6 +357,11 @@ public sealed class Idas3UnityUi : MonoBehaviour
         if (!CopyFrameData(frame)) throw new InvalidOperationException("UI frame transfer failed");
         LoadTextures(frame.textureCount);
         bool baselineSubmission = performanceBaseline || SubmissionCacheBaseline;
+        IntPtr drawEvent=sceneRenderer?sceneRenderer.DrawEvent:IntPtr.Zero;int way=source.targetTexture!=null?32:0;
+        bool quickWanted=!quickRefused&&!baselineSubmission&&!UiGeometryBaseline&&drawEvent!=IntPtr.Zero&&SystemInfo.renderingThreadingMode==RenderingThreadingMode.Direct;
+        // Whoever takes over starts from everything, not from what changed.
+        bool changedHands=quickWanted!=quickUi;quickUi=quickWanted;
+        if(changedHands){packedMesh=false;submittedBatches.Clear();submittedWidth=submittedHeight=0;}
         bool growMesh = meshVertices.Length == 0 || meshVertices.Length < frame.vertexCount;
         if (growMesh) {
             int capacity = Mathf.NextPowerOfTwo(Mathf.Max(256, (int)frame.vertexCount));
@@ -382,7 +409,8 @@ public sealed class Idas3UnityUi : MonoBehaviour
         // All source triangles use consecutive vertices. Keep one sequential
         // index buffer and update only each draw's range. Capacity survives
         // changing digit/glyph counts; unused vertices are never submitted.
-        bool resetIndices = baselineSubmission || !packedMesh || growMesh;
+        bool resetIndices = baselineSubmission || !quickUi && !packedMesh || growMesh;
+        bool allCorners=resetIndices||changedHands||!cachedGeometry;
         if (baselineSubmission) {
             positions.Clear(); uv.Clear(); colors.Clear(); offsets.Clear();
             for (int i = 0; i < frame.vertexCount; ++i) {
@@ -390,7 +418,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
             }
             mesh.Clear(); mesh.SetVertices(positions); mesh.SetUVs(0, uv); mesh.SetColors(colors); mesh.SetUVs(1, offsets);
             packedMesh = false;
-        } else {
+        } else if (!quickUi) {
             if (resetIndices) {
                 mesh.Clear(); mesh.SetVertexBufferParams(meshVertices.Length, MeshLayout);
                 mesh.SetIndexBufferParams(sequentialIndices.Length, IndexFormat.UInt32);
@@ -399,7 +427,10 @@ public sealed class Idas3UnityUi : MonoBehaviour
                 }
                 packedMesh = true;
             }
-            if (frame.vertexCount > 0 && (resetIndices || !cachedGeometry || ConvertedUiVertices>0)) mesh.SetVertexBufferData(meshVertices, 0, 0, (int)frame.vertexCount, 0, UploadFlags);
+            if (frame.vertexCount > 0 && (allCorners || ConvertedUiVertices>0)) {
+                int from=allCorners?0:changedFrom,to=allCorners?(int)frame.vertexCount:changedTo;
+                mesh.SetVertexBufferData(meshVertices, from, from, to-from, 0, UploadFlags);
+            }
         }
         ArcadeMeterVisible=false;
         ReleaseOriginalMeter(layout);
@@ -440,7 +471,8 @@ public sealed class Idas3UnityUi : MonoBehaviour
         }else ornament?.Suspend();
         var batches = performanceBaseline ? new List<Draw>() : reusableBatches;
         batches.Clear();
-        for (int i = 0; i < frame.drawCount; ++i) {
+        int gathered=quickUi?Gather(frame,ArcadeMeterVisible):0;
+        if (!quickUi) for (int i = 0; i < frame.drawCount; ++i) {
             var d = draws[i];
             if (d.first + d.count > frame.vertexCount || d.texture >= frame.textureCount) throw new InvalidOperationException("UI draw outside source frame");
             if(ArcadeMeterVisible&&(d.flags&8)!=0&&((d.flags>>8)&15)==2)continue;
@@ -450,7 +482,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
         int previousSubmeshes = mesh.subMeshCount;
         if (baselineSubmission) {
             if (previousSubmeshes != batches.Count) mesh.subMeshCount = batches.Count;
-        } else {
+        } else if (!quickUi) {
             bool topologyChanged = resetIndices || previousSubmeshes != batches.Count;
             if (submeshes.Length < batches.Count) submeshes = new SubMeshDescriptor[batches.Count];
             for (int i = 0; i < batches.Count; ++i) {
@@ -467,11 +499,13 @@ public sealed class Idas3UnityUi : MonoBehaviour
         }
         bool rebuildCommands = performanceBaseline || SubmissionCacheBaseline || submittedWidth != frame.width ||
             submittedHeight != frame.height || submittedBatches.Count != batches.Count;
-        if (!rebuildCommands) for (int i = 0; i < batches.Count; ++i)
+        if (quickUi) rebuildCommands = (gathered&1)!=0||changedHands||submittedWidth!=frame.width||submittedHeight!=frame.height;
+        else if (!rebuildCommands) for (int i = 0; i < batches.Count; ++i)
             if (!SameSubmission(submittedBatches[i], batches[i])) { rebuildCommands = true; break; }
-        if (rebuildCommands) { background.Clear(); foreground.Clear(); ++CommandRebuildCount; }
+        if (rebuildCommands||quickUi&&quickWay!=way) { background.Clear(); foreground.Clear(); ++CommandRebuildCount; }
+        if (quickUi && !QuickSubmit(frame,gathered>>3,allCorners,rebuildCommands,drawEvent,way)) { quickRefused=true; ApplyFrame(liveOverlay); return; }
         var size = new Vector4(frame.width, frame.height, 0, 0);
-        bool hasBackground=false,hasForeground=false;
+        bool hasBackground=(gathered&2)!=0,hasForeground=(gathered&4)!=0;
         for (int i = 0; i < batches.Count; ++i) {
             var d = batches[i];
             if ((d.flags & 2) != 0) hasBackground=true; else hasForeground=true;
@@ -498,7 +532,11 @@ public sealed class Idas3UnityUi : MonoBehaviour
             submittedBatches.Clear(); submittedBatches.AddRange(batches);
             submittedWidth = frame.width; submittedHeight = frame.height;
         }
-        mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 100000);
+        if (!quickUi) mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 100000);
+        bool mirrorResting=sceneRenderer&&sceneRenderer.MirrorResting;
+        if(mirrorResting!=mirrorWasResting||mirrorResting&&restingWay!=way){
+            mirrorWasResting=mirrorResting;restingWay=way;restingMirror.Clear();if(mirrorResting)restingMirror.IssuePluginEvent(drawEvent,128|way);
+        }
         // These animate independently of the native HUD. Keeping their commands
         // separate lets the original sprite lists reuse their live mesh safely.
         extras.Clear();
@@ -512,14 +550,38 @@ public sealed class Idas3UnityUi : MonoBehaviour
             extras.DrawMesh(fadeMesh, Matrix4x4.identity, fadeMaterial, 0, 0, properties);
         }
         backgroundRequired=CameraStackBaseline||hasBackground;
-        foregroundRequired=CameraStackBaseline||hasForeground||ArcadeMeterVisible||OrnamentVisible||(fade>>24)!=0;
+        foregroundRequired=CameraStackBaseline||hasForeground||mirrorResting||ArcadeMeterVisible||OrnamentVisible||(fade>>24)!=0;
         if(backgroundCamera.enabled!=backgroundRequired)backgroundCamera.enabled=backgroundRequired;
         if(foregroundCamera.enabled!=foregroundRequired)foregroundCamera.enabled=foregroundRequired;
         backgroundCamera.targetTexture = foregroundCamera.targetTexture = source.targetTexture;
         backgroundCamera.rect = foregroundCamera.rect = renderer ? renderer.ViewportRect : new Rect(0,0,1,1);
-        DrawCount = batches.Count+(ArcadeMeterVisible?arcadeHud.SpriteCount:0); UnresolvedSurfaces = frame.unresolvedSurfaces;
+        DrawCount = (quickUi?gathered>>3:batches.Count)+(ArcadeMeterVisible?arcadeHud.SpriteCount:0); UnresolvedSurfaces = frame.unresolvedSurfaces;
         if (UnresolvedSurfaces != 0 && lastUnresolved != UnresolvedSurfaces) Debug.LogError("Original UI capture missed " + UnresolvedSurfaces + " surfaces; no framebuffer fallback is used.");
         lastUnresolved = UnresolvedSurfaces;
+    }
+    unsafe int Gather(Frame frame,bool withoutMeter)
+    {
+        int result;fixed(Draw* list=draws)result=UiGather(list,(int)frame.drawCount,frame.vertexCount,frame.textureCount,withoutMeter?1:0);
+        if(result<0)throw new InvalidOperationException("UI draw outside source frame");
+        return result;
+    }
+    unsafe bool QuickSubmit(Frame frame,int pieceCount,bool allCorners,bool piecesChanged,IntPtr drawEvent,int way)
+    {
+        int from=allCorners?0:changedFrom,to=allCorners?(int)frame.vertexCount:changedTo,count=0;
+        if(piecesChanged){
+            if(quickPieces.Length<pieceCount)quickPieces=new QuickPiece[Mathf.NextPowerOfTwo(pieceCount)];
+            while(texturePointers.Count<textures.Count)texturePointers.Add(textures[texturePointers.Count].GetNativeTexturePtr());
+            fixed(QuickPiece* all=quickPieces){
+                count=UiPieces(all,pieceCount);
+                for(int i=0;i<count;++i){ref QuickPiece p=ref all[i];p.texture=texturePointers[(int)p.texture];p.tint=(p.flags&8)!=0?raceColors[(p.flags>>8)&15]:UnityEngine.Color.white;}
+            }
+        }
+        if(quickWay!=way||piecesChanged){
+            quickWay=way;background.Clear();foreground.Clear();
+            background.IssuePluginEvent(drawEvent,257|way);foreground.IssuePluginEvent(drawEvent,256|way);
+        }
+        fixed(MeshVertex* corners=meshVertices)fixed(QuickPiece* pieces=quickPieces)
+            return (to<=from&&!piecesChanged)||UiSubmit(corners,from,Math.Max(from,to),(int)frame.vertexCount,piecesChanged?pieces:null,count,frame.width,frame.height)==1;
     }
     internal static Vector2 HudPivot(int group,float width,float height)=>
         group==1?Vector2.zero:group==2?new Vector2(width,height):
@@ -528,7 +590,7 @@ public sealed class Idas3UnityUi : MonoBehaviour
     internal void VerifyHudLayout(Action<bool,string> check,int requiredPanel)
     {
         var frame=new Frame{size=40};check(Idas3UiGetFrame(ref frame)==1,"HUD source frame unavailable");
-        var actual=mesh.vertices;var nativeDraws=new Draw[frame.drawCount];
+        var actual=quickUi?Array.ConvertAll(meshVertices,v=>v.position):mesh.vertices;var nativeDraws=new Draw[frame.drawCount];
         check(Idas3UiCopyDraws(nativeDraws,nativeDraws.Length)==nativeDraws.Length,"HUD draw metadata unavailable");
         var present=new bool[8];bool aligned=true;
         foreach(var d in nativeDraws){
@@ -565,6 +627,9 @@ public sealed class Idas3UnityUi : MonoBehaviour
         if (backgroundCamera && background != null) backgroundCamera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque, background);
         if (foregroundCamera && foreground != null) foregroundCamera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque, foreground);
         if (foregroundCamera && extras != null) foregroundCamera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque, extras);
+        if (foregroundCamera && restingMirror != null) foregroundCamera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque, restingMirror);
+        restingMirror?.Release(); restingMirror = null; mirrorWasResting = false; quickWay = restingWay = -1; texturePointers.Clear();
+        if (quickUi) { quickUi = false; UiClose(); }
         background?.Release(); foreground?.Release(); extras?.Release(); background = foreground = extras = null;
         submittedBatches.Clear(); submittedWidth = submittedHeight = 0; packedMesh = false;
         if (backgroundCamera) Destroy(backgroundCamera.gameObject); if (foregroundCamera) Destroy(foregroundCamera.gameObject);

@@ -22,7 +22,10 @@ public sealed partial class Idas3CommunityTimes : MonoBehaviour
     public const string ServiceUrl="https://initial-d-leaderboard.initial-d-community-leaderboard.workers.dev";
     public const string Ruleset="d3-community-v1";
     public const string MinimumClientBuild="0.3.95-community-replays.1";
-    public const string RequiredSubmissionBuild="0.3.95-community-replays.56";
+    public const string RequiredSubmissionBuild="0.3.95-community-replays.73";
+    // What this game reports with a time. It lives here, not in Application.version: that still reads .56,
+    // because updates replace the scripts but not the scene data. ShownVersion is the name players see.
+    public const string ClientBuild=RequiredSubmissionBuild,ShownVersion="1.00";
     public const int FirstReplaySeason=2;
     // Public Season 2 uses database epoch 3; epoch 2 already held earlier runs.
     public const int CurrentSeasonEpoch=3;
@@ -196,8 +199,8 @@ public sealed partial class Idas3CommunityTimes : MonoBehaviour
                 if(length>0&&finishWrite==null){
                     bool acknowledge=true;
                     if(enabled){var run=JsonUtility.FromJson<Run>(Encoding.UTF8.GetString(finishBuffer,0,length));if(Valid(run)){
-                        if(!SubmissionBuild(Application.version))status="Only game build "+RequiredSubmissionBuild+" can share Time Attack runs.";
-                        else if(PrepareFreshFinish(run,Application.version)){finishPayload=Encoding.UTF8.GetString(finishBuffer,0,length);finishWrite=QueueFinish(run);acknowledge=false;}
+                        if(!SubmissionBuild(ClientBuild))status="Only version "+ShownVersion+" can share Time Attack runs.";
+                        else if(PrepareFreshFinish(run,ClientBuild)){finishPayload=Encoding.UTF8.GetString(finishBuffer,0,length);finishWrite=QueueFinish(run);acknowledge=false;}
                         else status="This result belongs to an earlier run. Complete a new Time Attack to share it.";
                     }else status="This run could not be shared: checkpoint validation failed.";}
                     if(acknowledge)Idas3SharedAckFinish();

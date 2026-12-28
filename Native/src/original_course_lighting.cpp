@@ -142,6 +142,15 @@ OriginalIrohazakaLightUpdate updateOriginalIrohazakaLighting(OriginalCourseLight
         if(index<4)spots[index]->enabled=true;else result.sourceEnableIndexOutsideFourSlots=true;}
     result.coordinatesUpdated=true;return result;
 }
+void OriginalTunnelLight::update(OriginalCourseLighting&s,const std::array<std::uint8_t,4>&surfaces,bool night){
+    if(s.sourceRow<29||s.sourceRow>31)return; // the bright version has no such light
+    const float wanted=(surfaces[0]&surfaces[1]&surfaces[2]&surfaces[3]&7)==7?1.f:0.f;
+    // 1AE520(20) then 1AE560: keep -19, weight 1/21.
+    value=((before+wanted)+19.f*value)*(1.f/21.f);before=wanted;
+    const float strength=night?value*2.f:value;
+    for(unsigned i=0;i<s.count;++i)if(s.lights[i].kind==OriginalCourseLightKind::Parallel&&s.lights[i].sourceSlot==0){
+        s.lights[i].color={.35f*strength,.25f*strength,.1f*strength};return;}
+}
 OriginalIrohazakaLightUpdate updateOriginalCourseLighting(OriginalCourseLighting&s,const OriginalLightMatrix&m,const OriginalLightVector&ref){
     if(s.sourceRow>=36)throw std::invalid_argument("Invalid original course light row");
     if(s.sourceRow/4==4){updateOriginalHappoLighting(s,m,ref);return {};}

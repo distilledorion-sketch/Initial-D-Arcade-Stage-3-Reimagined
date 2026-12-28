@@ -1,6 +1,9 @@
 #include "imported_course_catalog.h"
 #include "original_vs_banner.h"
 #include "original_gasstand_data.h"
+#include "character_names.h"
+#include "texture_skins.h"
+#include "unity_ui_capture.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -46,7 +49,7 @@ float battleRecordWidth(std::uint32_t battles,std::uint32_t wins,float labelWidt
 // decoding those keys as Unicode would report a different, unpainted name.
 constexpr const char* localizedRivalNames[]{"IGGY","KENJI","SHINGO","TORU","KAWAI",
     "MAYA & SIMONE","TWO GUYS FROM TOKYO","DANNY","K.T.","COLE","ZACK","KYLE",
-    "RY","TAK","HAWK","KYLIE","CAINE","MIKI","DICE","SMILEY","TOUCH","NOBU",
+    "RY","TAK","HAWK","KYLE","CAINE","MIKI","DICE","SMILEY","TOUCH","NOBU",
     "SID","AKI","KYLIE","RY","MAN IN EVO.V","MAN IN EVO.VI","K.T.","TAK","BUNTA","BUNTA"};
 template<class T> void readValue(std::ifstream& stream,T& value) {
     stream.read(reinterpret_cast<char*>(&value),sizeof(value));
@@ -174,6 +177,14 @@ void OriginalVsBanner::load(const std::filesystem::path& root) {
         titleInkBounds_[course]={float(left),float(top),float(right-left),float(bottom-top)};
     }
     nameFont_=NativeTextureBank::load(root/nameDirectory/"textures/textures.idastex");
+    loadCharacterNames(root);
+    for(unsigned enemy=0;enemy<namePictures_.size();++enemy)for(unsigned row=0;row<2;++row){
+        auto& picture=namePictures_[enemy][row];picture={};
+        const auto number=std::string(enemy<10?"0":"")+std::to_string(enemy);
+        (void)loadSkinPicture(root/nameDirectory/"textures/textures.idastex",("name_"+number+(row?"_2.png":".png")).c_str(),
+            namePictureWidth,namePictureHeight,picture);
+        unityUiForgetTexture(picture);
+    }
     if(japaneseBase)customTitleFont_=MenuFont::load(root);
     else recordFont_=NativeTextureBank::load(root/recordFontPath);
     importedTitlePath_=root/"data/original_assets/hud/imported_start_names/titles.idastex";
@@ -228,12 +239,13 @@ void OriginalVsBanner::begin(const OriginalVsBannerSetup& setup) {
     if(!setup.opponentNameUtf8.empty())names_[1]=encodeUtf8(setup.opponentNameUtf8);
     else {
         const auto enemy=setup.profile.words[0]==2?30u:setup.enemy;
+        rivalName_=enemy;
         names_[1]=encodeSource(rivalNames_[enemy][0]);
         names_[2]=encodeSource(rivalNames_[enemy][1]);
     }
     displayNames_[0]=decodeName(names_[0]);
     displayNames_[1]=setup.opponentNameUtf8.empty()?
-        localizedRivalNames[setup.profile.words[0]==2?30u:setup.enemy]:decodeName(names_[1]);
+        withCharacterNames(localizedRivalNames[setup.profile.words[0]==2?30u:setup.enemy]):decodeName(names_[1]);
 }
 
 void OriginalVsBanner::tick() {
@@ -399,8 +411,8 @@ std::string OriginalVsBanner::profileDisplayName(const original::OriginalBattleP
     for(unsigned i=0;i<length;++i){const auto id=profile.u(44+4*i);const auto encoded=encodeSource(profileGlyphs_[id<=220?id:0]);glyphs.insert(glyphs.end(),encoded.begin(),encoded.end());}
     return decodeName(glyphs);
 }
-const char* OriginalVsBanner::rivalDisplayName(unsigned enemy){
-    return enemy<std::size(localizedRivalNames)?localizedRivalNames[enemy]:"OPPONENT";
+std::string OriginalVsBanner::rivalDisplayName(unsigned enemy){
+    return enemy<std::size(localizedRivalNames)?withCharacterNames(localizedRivalNames[enemy]):"OPPONENT";
 }
 
 OriginalVsMetadataPlacement OriginalVsBanner::projectedMetadataPlacement(int chunk) const {
@@ -565,6 +577,22 @@ void OriginalVsBanner::paintNames(std::span<std::uint32_t> target,int width,int 
         // their complete glyph sequence into this side's visible source area.
         const bool onlineName=side?!setup_.opponentNameUtf8.empty():!setup_.localNameUtf8.empty();
         const float size=onlineName?std::min(64.f,416.f/float(name.size())):64.f;
+        if(line&&!onlineName){
+            const auto& picture=namePictures_[rivalName_][line-1];
+            if(!picture.argb.empty()){
+                if(nameAlpha_[side]<=0)continue;
+                const float w=float(picture.width),h=float(picture.height);
+                const float left=center-w*.5f+nameX_[side],top=y+(size-h)*.5f+nameY_[side];
+                OriginalSprite sprite;sprite.vertices={OriginalSpriteVertex{left,top,0,0,0,0xffffffff,0},
+                    {left,top+h,0,0,1,0xffffffff,0},{left+w,top,0,1,0,0xffffffff,0},
+                    {left+w,top+h,0,1,1,0xffffffff,0}};
+                SpritePlacement placement;placement.scale=fit;
+                placement.offsetX=(float(width)-640.f*fit)*.5f;placement.offsetY=(float(height)-480.f*fit)*.5f;
+                placement.opacity=nameAlpha_[side];
+                compositeOriginalSprite(target,width,height,picture,sprite,placement);
+                continue;
+            }
+        }
         float x=center-float(name.size())*size*.5f+nameX_[side];
         for(auto index:name){
             const auto glyph=nameIndices_[index];

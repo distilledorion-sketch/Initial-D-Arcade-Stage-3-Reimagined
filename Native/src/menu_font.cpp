@@ -39,8 +39,9 @@ float real(const std::vector<unsigned char>& bytes, std::size_t at) {
 
 void setCustomMenuLanguage(int language){if(language<0||language>2)throw std::invalid_argument("Invalid custom menu language");menuLanguage.store(language);}
 int customMenuLanguage(){return menuLanguage.load();}
-std::string_view customMenuText(std::string_view english){
-    const int language=customMenuLanguage();if(!language)return english;
+std::string_view customMenuText(std::string_view english){return customMenuText(english,customMenuLanguage());}
+std::string_view customMenuText(std::string_view english,int language){
+    if(language<1||language>2)return english;
     for(const auto& row:customMenuTranslations)if(english==row[0])return row[language];
     return english;
 }

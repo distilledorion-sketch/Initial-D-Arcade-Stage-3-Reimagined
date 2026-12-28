@@ -11,6 +11,7 @@ enum class OriginalGameMode : std::uint32_t { LegendOfTheStreets=0,TimeAttack=1,
 struct OriginalModeMenuState {
     OriginalGameMode selected=OriginalGameMode::LegendOfTheStreets;
     float confirmationPhase=0;                  // Original display+436.
+    int extraTile=0;                             // Native: a fourth or fifth tile is chosen; the list moves up one or two rows.
     std::uint32_t selectedFrames=0;              // +440, resets on change.
     std::array<std::int32_t,3> focusFrames{};     // +444, capped at20.
     std::array<float,3> focusValues{};            // +456, original .05*n.

@@ -23,14 +23,25 @@ struct NativeImage {
 };
 class NativeTextureBank {
 public:
+    // One host-painted picture, for surfaces the program repaints while it runs.
+    static NativeTextureBank blank(std::uint32_t width,std::uint32_t height){
+        NativeTextureBank bank;bank.sourceCount=1;auto& image=bank.images.emplace_back();
+        image.width=width;image.height=height;image.argb.assign(std::size_t(width)*height,0xff000000u);return bank;
+    }
+    void repaint(std::uint32_t index,const std::vector<std::uint32_t>& argb){auto& image=images.at(index);if(argb.size()==image.argb.size())image.argb=argb;}
     static NativeTextureBank load(const std::filesystem::path& path);
     const NativeImage& at(std::uint32_t index)const;
     void replaceImage(std::uint32_t index,NativeImage image);
+    // Pictures borrowed from another bank, behind this one's own. Replaces the last ones borrowed.
+    void fitExtra(std::vector<NativeImage> extra);
+    std::size_t ownSize()const{return images.size()-extraCount;}
+    // How many pictures a file has, without reading them.
+    static std::size_t count(const std::filesystem::path& path);
     std::size_t size()const{return images.size();}
     // Source identity checks exclude appended localization textures.
     std::size_t sourceSize()const{return sourceCount;}
 private:
-    std::size_t sourceCount=0;
+    std::size_t sourceCount=0,extraCount=0;
     std::vector<NativeImage> images;
 };
 struct OriginalSpriteVertex {

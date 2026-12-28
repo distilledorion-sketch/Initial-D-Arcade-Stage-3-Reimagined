@@ -1,7 +1,7 @@
 import html from './index.html';
 import {replaysDisabled,legacyRunMetadata,purgeReplayObjects} from './times-only.mjs';
 import {verifyConnectIdentity,checkOnlinePlayer,searchOnlinePlayers,moderateOnlinePlayer} from './online-players.mjs';
-import {COURSES,validateRun,publicRun,sha,token,sameSecret,REQUIRED_CLIENT_BUILD,supportedBuild} from './core.mjs';
+import {COURSES,validateRun,publicRun,sha,token,sameSecret,REQUIRED_CLIENT_BUILD,REQUIRED_RELEASE,supportedBuild} from './core.mjs';
 import {readSnapshot} from './snapshot-cache.mjs';
 import {MAX_REPLAY,validateReplay,replayCsv,decodeReplay,compressReplay} from './replay.mjs';
 import {readStoredReplay,storeObjectReplay,moveReplayToObjectStorage,replayKey} from './replay-storage.mjs';
@@ -208,10 +208,10 @@ async function handle(request,env){
   const requiredBuild=env.REQUIRED_CLIENT_BUILD??REQUIRED_CLIENT_BUILD;
   // Permanent rejection lets updated clients discard ineligible old queued
   // races instead of retrying them forever and blocking new finishes.
-  if(!supportedBuild(x.build,requiredBuild))return json({error:`Only game build ${requiredBuild} can submit times. Install that build and complete a new Time Attack.`,code:'client_build_required',requiredBuild,permanent:true},409);
+  if(!supportedBuild(x.build,requiredBuild))return json({error:`Only version ${REQUIRED_RELEASE} (build ${requiredBuild}) can submit times. Update the game and complete a new Time Attack.`,code:'client_build_required',requiredBuild,permanent:true},409);
   const policy=await submissionPolicy(env);
   if(policy.closed==='true')return scoreClosed();
-  if(policy.required_build&&!supportedBuild(x.build,policy.required_build))return json({error:`Only game build ${policy.required_build} can submit times. Complete a new Time Attack in that build.`,code:'client_build_required',requiredBuild:policy.required_build,permanent:true},409);
+  if(policy.required_build&&!supportedBuild(x.build,policy.required_build))return json({error:`Only version ${REQUIRED_RELEASE} (build ${policy.required_build}) can submit times. Update the game and complete a new Time Attack.`,code:'client_build_required',requiredBuild:policy.required_build,permanent:true},409);
   const epoch=policy.epoch;
   // Check before duplicate acknowledgement: a previously accepted old run
   // cannot be replayed or relabelled into the new season.

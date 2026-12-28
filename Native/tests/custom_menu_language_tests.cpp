@@ -21,10 +21,10 @@ int main(int argc,char** argv)try{
         setCustomMenuLanguage(language);check(originalUiLanguage()==0,"Custom language changed arcade artwork setting");
         check(menu.paint(640,480)==original,"Original game-mode artwork changed");
         menu.stage=FrontendStage::SaveSelect;menu.saveFiles[0]={true,"READY","AE86 TRUENO","B1","2026/10/08",3661,9};menu.saveSelected=0;
-        menu.saveActionsOpen=true;menu.saveDeleteOpen=false;menu.saveActionSelected=0;
+        menu.saveDeleteOpen=false;
         const auto save=menu.paint(640,480);bitmap(out/("save-"+std::to_string(language)+".bmp"),save);
         if(!language)englishSave=save;else check(save!=englishSave,"Save chrome did not switch language");
-        menu.saveActionSelected=2;menu.confirm();check(menu.saveDeleteOpen&&menu.saveDeleteSelected==0,"Delete must still default to No");
+        menu.advance(0);menu.requestSaveDelete();check(menu.saveDeleteOpen&&menu.saveDeleteSelected==0,"Delete must still default to No");
         bitmap(out/("delete-"+std::to_string(language)+".bmp"),menu.paint(640,480));
         menu.confirm();check(!menu.saveDeleteOpen&&menu.takeSaveDeleteRequested()<0,"Default confirmation deleted save");
         check(menu.saveFiles[0].name=="READY"&&menu.saveFiles[0].car=="AE86 TRUENO","Language mutated saved identity");

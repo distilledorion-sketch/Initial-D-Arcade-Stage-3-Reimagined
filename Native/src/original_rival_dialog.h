@@ -73,6 +73,7 @@ struct OriginalRivalDialogState {
     std::int32_t fade=20;                    // +408
     bool fadeEnabled=true;                   // +412
     bool skip=false;                         // +508
+    bool viewHeld=false;                     // VIEW CHANGE held: the text runs seven times as fast
     bool nameVisible=false;                  // +428
     float nameSlide=2.0f,nameSlideRate=0.2f; // +464/+468
     bool completed=false,closed=false;

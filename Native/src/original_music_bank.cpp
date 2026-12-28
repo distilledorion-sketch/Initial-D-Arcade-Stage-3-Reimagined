@@ -138,6 +138,25 @@ OriginalMusicBank decodeOriginalMusicBank(std::span<const std::uint8_t> bytes){
     require(r.u32(group)==0&&r.u32(group+4)==16,"Unverified A8 song table layout");
     OriginalMusicSong song;song.command=0xa8|(std::uint32_t(r.u8(seq+6))<<8);song.bankOffset=seq+16;
     song.rawBytes=r.bytes(song.bankOffset,effect-song.bankOffset);out.songs.push_back(std::move(song));
+    // Source13F4/1498 bind each instrument of combination0 to a song channel
+    // and copy definition bytes2..5 to its controls: bit8000 is the slide
+    // switch, the upper half its length times eight.
+    if(const auto combination=r.u16(out.combinationTableOffset+4)){
+        const std::uint32_t program=out.combinationTableOffset+combination;
+        const auto lookup=[&](std::uint32_t directory,unsigned index)->std::uint32_t{
+            if(index>r.u8(directory))return 0;
+            const auto relative=r.u16(directory+2+2*index);return relative?directory+relative:0;
+        };
+        const unsigned last=r.u8(program);
+        if(last<16&&program+8+32*(last+1)<=out.programTableOffset)
+            for(unsigned n=0;n<=last;++n){
+                const auto binding=program+8+32*n;
+                const auto page=lookup(out.programTableOffset,r.u8(binding+2));
+                const auto definition=page?lookup(page,r.u8(binding+3)):0;
+                if(definition&&(r.u8(definition+3)&0x80))
+                    out.slideDurations[r.u8(binding+1)&15]=std::uint16_t(std::max(1,r.u16(definition+4)>>3));
+            }
+    }
     return out;
 }
 OriginalMusicBank loadOriginalMusicBank(const std::filesystem::path& path){

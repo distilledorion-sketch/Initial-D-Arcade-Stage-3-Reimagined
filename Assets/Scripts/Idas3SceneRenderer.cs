@@ -40,6 +40,160 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private static extern int Idas3SceneGetFrame(ref SceneFrame frame);
     [DllImport("Idas3Unity", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr Idas3SceneGetGeometryIds(ulong generation, uint rangeCount);
+    [DllImport("Idas3Unity", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int Idas3SceneGetMovingTexture(out uint index, out ulong revision, out IntPtr argb);
+
+    // The surroundings on the cars' paint are repainted while a race runs. It
+    // is the only source texture whose pixels change after it is uploaded.
+    private uint movingTexture = uint.MaxValue;
+    private ulong movingRevision;
+    private IntPtr movingPixels;
+    private bool movingTextureUnavailable;
+
+    // The quick path: Idas3Draw.dll draws the same ranges, in the same order and
+    // with the same shader, straight into the current camera. Any trouble there
+    // puts the ordinary renderers below back to work for the rest of the session.
+    [StructLayout(LayoutKind.Sequential, Pack = 8)]
+    private unsafe struct FastFrame {
+        public IntPtr vertices, ranges, ids; public Vector4* frameWords; public UInt4* lightWords, fogWords;
+        public ulong textureGeneration; public uint rangeCount, vertexCount, textureCount, viewCount, sourceLighting, reserved;
+        public float trackLighting, pad; public Vector4 mainDepth, mirrorDepth;
+    }
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern int FastInit(IntPtr texture);
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern int FastTexture(ulong key, IntPtr texture);
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern int FastSubmit(ref FastFrame frame);
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern int FastWanted(ulong[] keys, int capacity);
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr FastEvent();
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern void FastClose();
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern void FastStats(uint[] values);
+    private bool fastWanted, fastReady, worldHidden;
+    private int fastSlot = -1;
+    private IntPtr fastEvent;
+    private CommandBuffer fastMain, fastMirror;
+    private readonly ulong[] fastKeys = new ulong[4096];
+    private readonly Vector4[] fastWords = new Vector4[BeamLutStart + BeamResolution * BeamResolution / 4];
+    private readonly uint[] beamMasks = new uint[BeamSlots];
+    internal bool FastDrawing => fastReady && fastSlot >= 0;
+    internal static uint[] FastDrawStats() { var values = new uint[4]; FastStats(values); return values; }
+
+    private void StartFast(string[] arguments)
+    {
+        // Every diagnostic switch of this class describes the ordinary renderers.
+        fastWanted = SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 && Array.IndexOf(arguments, "-idas3-classic-draw") < 0 &&
+            !diagnosticFlipDepth && !diagnosticNoCull && !diagnosticCullBaseline && !diagnosticAlphaDepthOff && !diagnosticDepthCancellationBaseline &&
+            !diagnosticIntroFoliageBaseline && !diagnosticCarCull && !diagnosticActorCullBaseline && !diagnosticPerfBaseline && !diagnosticViewCullingBaseline &&
+            !sourceLightingBaseline && !rangeCacheOff && !geometryIdsOff && !validateGeometryIds && !geometryStageBaseline;
+        if (!fastWanted) return;
+        try {
+            if (FastInit(Texture2D.whiteTexture.GetNativeTexturePtr()) != 1) { StopFast("not supported here"); return; }
+            fastEvent = FastEvent();
+            fastMain = new CommandBuffer { name = "Original scene" }; fastMirror = new CommandBuffer { name = "Original mirror scene" };
+            // Imported scenery (queues 800-950) comes before these ranges, and the ghost and aura (3100 up) after.
+            main.AddCommandBuffer(CameraEvent.AfterForwardOpaque, fastMain); mirror.AddCommandBuffer(CameraEvent.AfterForwardOpaque, fastMirror);
+            keepMirror = new CommandBuffer { name = "Keep mirror" }; mirror.AddCommandBuffer(CameraEvent.AfterForwardAlpha, keepMirror);
+        }
+        catch (Exception error) when (error is DllNotFoundException || error is EntryPointNotFoundException || error is BadImageFormatException) { StopFast(error.Message); }
+    }
+    private void StopFast(string reason)
+    {
+        Debug.Log("IDAS3 quick drawing is off: " + reason);
+        MirrorResting = false; keepMirror?.Clear(); ChooseWorkers(false);
+        fastWanted = fastReady = false; fastSlot = -1; cachedSceneLayoutReady = false; Idas3ImportedDraw.SetAvailable(false);
+        fastMain?.Clear(); fastMirror?.Clear(); ClearSharedDepthMaterials();
+        foreach (var item in objects) item.materialConfigured = false;
+    }
+    private unsafe bool ApplyFast(SceneFrame frame, bool sourceLighting)
+    {
+        if (!fastWanted) return false;
+        var ranges = (SceneRange*)frame.ranges.ToPointer();
+        for (int i = 0; i < frame.rangeCount; ++i) {
+            if (ranges[i].count == 0 || ranges[i].viewMask == 0) continue;
+            if ((ulong)ranges[i].first + ranges[i].count > frame.vertexCount || ranges[i].lightScope > 3)
+                throw new InvalidOperationException("Scene range is outside its vertex/light bounds.");
+            if (beamLayoutValid && ((ranges[i].pcw >> 24) & 7) == 2 && IsProjectedHeadlight(ranges[i]))
+                GatherBeam(ranges[i], (SceneVertex*)frame.vertices.ToPointer() + ranges[i].first, null);
+        }
+        UploadBeamFrame();
+        Array.Copy(frameVectors, 0, fastWords, 0, BeamDataStart);
+        Array.Copy(beamVectors, 0, fastWords, BeamDataStart, beamVectors.Length);
+        Array.Copy(beamLut, 0, fastWords, BeamLutStart, beamLut.Length);
+        fixed (Vector4* words = fastWords) fixed (UInt4* lights = lightVectors, fog = fogVectors) {
+            var fast = new FastFrame { vertices = frame.vertices, ranges = frame.ranges, ids = geometryIds, frameWords = words, lightWords = lights, fogWords = fog,
+                textureGeneration = frame.textureGeneration, rangeCount = frame.rangeCount, vertexCount = frame.vertexCount, textureCount = (uint)textureRecords.Length,
+                viewCount = frame.viewCount, sourceLighting = sourceLighting ? 1u : 0, trackLighting = MidnightMode && !AttractPresentation ? 1 : HudOptions.trackLighting,
+                mainDepth = DepthProjection(frame.mainCamera), mirrorDepth = DepthProjection(frame.mirrorCamera) };
+            fastSlot = FastSubmit(ref fast);
+            if (fastSlot == -1) {
+                int count = FastWanted(fastKeys, fastKeys.Length);
+                for (int i = 0; i < count; ++i) {
+                    var texture = Texture((uint)(fastKeys[i] >> 32), (uint)fastKeys[i]);
+                    if (FastTexture(fastKeys[i], texture.GetNativeTexturePtr()) != 1) { StopFast("a texture was refused"); return false; }
+                }
+                fastSlot = FastSubmit(ref fast);
+            }
+        }
+        if (fastSlot < 0) { StopFast("the scene was refused, code " + FastDrawStats()[2]); return false; }
+        if (!fastReady) {
+            fastReady = true; ClearSharedDepthMaterials(); depthCandidates.Clear();
+            foreach (var item in objects) if (item.active) { item.gameObject.SetActive(false); item.active = false; }
+        }
+        ActiveMeshCount = (int)frame.rangeCount; Idas3ImportedDraw.SetAvailable(true);
+        return true;
+    }
+    // The rear-view mirror is a second drive through the whole course. When
+    // pictures follow each other faster than any screen shows them, it is
+    // redrawn 240 times a second and its last picture shown in between, just
+    // before the HUD. At 240 fps or less every picture has a fresh one.
+    private const double MirrorSeconds = 1.0 / 240;
+    // Picture checks compare single frames and want a fresh mirror in each.
+    internal static bool MirrorMayRest = Array.IndexOf(Environment.GetCommandLineArgs(), "-idas3-scene-smoke") < 0;
+    private static Idas3SceneRenderer mirrorKeeper;
+    private CommandBuffer keepMirror; private double mirrorDrawnAt = -1; private Vector3 mirrorEye; private Rect mirrorPlace;
+    private RenderTexture mirrorTarget; private int mirrorFrame;
+    // True while the HUD camera has to put the last mirror on the picture.
+    internal bool MirrorResting { get; private set; }
+    internal IntPtr DrawEvent => fastReady ? fastEvent : IntPtr.Zero;
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern int FastKept();
+    [DllImport("Idas3Draw", CallingConvention = CallingConvention.Cdecl)] private static extern void MirrorPlace(float x, float y, float width, float height, float screen);
+    // After the mirror camera has been placed for this frame.
+    private void ChooseMirror()
+    {
+        MirrorResting = false; if (keepMirror == null) return;
+        keepMirror.Clear();
+        if (!mirror.enabled || !MirrorMayRest || worldHidden || fastSlot < 0 || SystemInfo.renderingThreadingMode != RenderingThreadingMode.Direct) { mirrorKeeper = mirrorKeeper == this ? null : mirrorKeeper; return; }
+        double now = Time.realtimeSinceStartupAsDouble; var eye = mirror.transform.position; int frame = Time.frameCount; var place = mirror.pixelRect;
+        int left = Mathf.RoundToInt(place.xMin), bottom = Mathf.RoundToInt(place.yMin), width = Mathf.RoundToInt(place.xMax) - left, height = Mathf.RoundToInt(place.yMax) - bottom;
+        MirrorResting = mirrorKeeper == this && now - mirrorDrawnAt < MirrorSeconds && now >= mirrorDrawnAt && frame - mirrorFrame <= 1 && mirrorPlace == place &&
+            mirrorTarget == mirror.targetTexture && (eye - mirrorEye).sqrMagnitude < 4 && FastKept() == (width << 16 | height);
+        mirrorFrame = frame;
+        if (MirrorResting) { MirrorPlace(left, bottom, width, height, mirror.targetTexture != null ? mirror.targetTexture.height : Screen.height); mirror.enabled = false; return; }
+        mirrorKeeper = this; mirrorDrawnAt = now; mirrorEye = eye; mirrorPlace = place; mirrorTarget = mirror.targetTexture;
+        keepMirror.IssuePluginEvent(fastEvent, 64 | (mirror.targetTexture != null ? 32 : 0));
+    }
+    // Unity wakes its helper threads for every camera's list of things to draw. With the scene drawn
+    // by Idas3Draw.dll those lists are all but empty, and the waking costs more than the work.
+    private int workersBefore = -1, steadyFrames;
+    private void ChooseWorkers(bool quiet)
+    {
+        steadyFrames = quiet ? steadyFrames + 1 : 0;
+        if (quiet && workersBefore < 0 && steadyFrames > 60) { workersBefore = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount; Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = 0; }
+        else if (!quiet && workersBefore >= 0) { Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = workersBefore; workersBefore = -1; }
+    }
+    private void RecordFast(Camera camera)
+    {
+        bool reflected = camera == mirror;
+        var before = reflected ? mirrorAlphaDepth : opaqueAlphaDepth; var after = reflected ? fastMirror : fastMain;
+        before.Clear(); after.Clear();
+        if (worldHidden || fastSlot < 0) return;
+        int id = fastSlot | (reflected ? 8 : 0) | (camera.targetTexture != null ? 32 : 0);
+        if (!reflected) Idas3ImportedDraw.Attach(fastSlot);
+        before.IssuePluginEvent(fastEvent, id | 16); after.IssuePluginEvent(fastEvent, id);
+    }
+    private static Vector4 DepthProjection(SceneCamera source)
+    {
+        double near = source.nearClip, far = source.farClip;
+        return new Vector4((float)(near * far / (far - near)), (float)(near / (far - near)), 0, 1);
+    }
 
     public SceneFrame CurrentFrame { get; private set; }
     public Camera MainCamera => main;
@@ -78,7 +232,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private bool backdropRequired = true, canvasClearRequired = true;
     // Desired work is separate from Camera.enabled: capture tools temporarily
     // disable automatic rendering while manually rendering this same stack.
-    internal bool RequiresCamera(Camera camera) => camera == backdrop ? backdropRequired :
+    internal bool RequiresCamera(Camera camera) => camera == mirror && MirrorResting ? false : camera == backdrop ? backdropRequired :
         camera == canvasClear ? canvasClearRequired : camera != mirror || ShowGameHud && CurrentFrame.viewCount == 2;
     private static bool CoversOutput(Rect rect) => rect.xMin <= 0 && rect.yMin <= 0 && rect.xMax >= 1 && rect.yMax >= 1;
     private Shader sceneShader, directSceneShader, headlightShader, opaqueAlphaDepthShader;
@@ -172,7 +326,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     private readonly Dictionary<ulong, Texture2D> textureCache = new Dictionary<ulong, Texture2D>();
     private readonly Transform[] owners = new Transform[4];
     private Transform worldRoot;
-    internal void SetWorldVisible(bool visible){if(worldRoot!=null)worldRoot.gameObject.SetActive(visible);}
+    internal void SetWorldVisible(bool visible){worldHidden=!visible;if(worldRoot!=null)worldRoot.gameObject.SetActive(visible);}
     private readonly Light[] lampObjects = new Light[8];
     private SceneTexture[] textureRecords = Array.Empty<SceneTexture>();
     private ulong textureGeneration = ulong.MaxValue;
@@ -471,6 +625,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         lightsBuffer = new ComputeBuffer(312, 16, ComputeBufferType.Structured);
         fogBuffer = new ComputeBuffer(34, 16, ComputeBufferType.Structured);
         Camera.onPreRender += BeforeCamera;
+        StartFast(arguments);
         initialized = true;
     }
     private Camera NewCamera(string name, float depth)
@@ -523,6 +678,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         Shader.SetGlobalVector("_IdasDepthProjection", new Vector4(
             (float)(near * far / (far - near)), (float)(near / (far - near)), 0,
             diagnosticDepthCancellationBaseline ? 0 : 1));
+        if (fastReady) RecordFast(camera);
     }
     public unsafe void ApplyFrame()
     {
@@ -576,11 +732,14 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             for (int i = 0; i < textureRecords.Length; ++i) textureRecords[i] = Marshal.PtrToStructure<SceneTexture>(IntPtr.Add(frame.textures, i * 24));
             textureGeneration = frame.textureGeneration;
         }
+        UpdateMovingTexture();
         // Normal imported nights also use an extra projected beam. The
         // normal stock projector already reflects the receiving road texture.
         bool captureBeams = raceNight && (MidnightMode || frameWords[31] > 0);
         beamCount = 0;
         beamLayoutValid = captureBeams;
+        bool fast = ApplyFast(frame, sourceLighting);
+        if (!fast) {
         SceneLayoutReused = ReuseSceneLayout(frame);
         if (!SceneLayoutReused) MainViewExcludedRanges = MainViewExcludedVertices = MirrorViewExcludedRanges = MirrorViewExcludedVertices = 0;
         var source = NativeArrayUnsafeUtility.ConvertExistingDataToNativeArray<SceneVertex>(frame.vertices.ToPointer(), (int)frame.vertexCount, Allocator.None);
@@ -757,6 +916,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         }
         UploadBeamFrame();
         if (!SceneLayoutReused) RememberSceneLayout(frame);
+        }
         Color clear = new Color(frameWords[20], frameWords[21], frameWords[22], 1);
         // The host captures at the current output dimensions. Native race/demo
         // projection uses that aspect, so the complete canvas fills the window.
@@ -781,15 +941,18 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         canvasClear.enabled = canvasClearRequired; backdrop.enabled = backdropRequired;
         mirror.enabled = ShowGameHud && frame.viewCount == 2;
         if (mirror.enabled) SetCamera(mirror, frame.mirrorCamera, 1, clear, frame.width, frame.height);
+        ChooseMirror(); ChooseWorkers(fast && ShowGameHud && !AttractPresentation && ActiveMeshCount >= 256);
         DepthDrawCount = DepthSourceDrawCount = DepthBufferRebuildCount = DepthMaterialGroups = 0;
         DepthBatchUploadVertices = DepthBatchRebuildCount = 0;
+        if (!fast) {
         UpdateDepthCommands(main, 1, opaqueAlphaDepth, mainDepthDraws, true);
         UpdateDepthCommands(mirror, 2, mirrorAlphaDepth, mirrorDepthDraws, mirror.enabled);
+        }
         UpdateLampObjects();
         // At a course boundary hundreds of ranges can enter together. Build
         // empty, inactive renderers a few at a time on quiet driving frames.
         // No vertex data is allocated or uploaded until the range is needed.
-        if (rangeAllocationReuse && !diagnosticPerfBaseline && !rangeCacheOff && !AttractPresentation && frame.viewCount == 2 &&
+        if (!fast && rangeAllocationReuse && !diagnosticPerfBaseline && !rangeCacheOff && !AttractPresentation && frame.viewCount == 2 &&
             ActiveMeshCount >= 256 && MeshResizeCount < 4 && MaterialConfigurationCount < 8 && GeometryUploadCount <= 96) {
             int target = Math.Min(4000, ActiveMeshCount + 160);
             for (int i = 0; i < 2 && objects.Count < target; ++i)
@@ -928,6 +1091,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     // Called only by isolated smoke/performance checks, outside timed frames.
     internal void VerifyViewCulling(Action<bool, string> check)
     {
+        if (FastDrawing) { check(FastDrawStats()[2] == 0, "Quick drawing reported an error."); return; }
         if (!diagnosticDepthMaterialBaseline && !diagnosticDepthBatchBaseline && !diagnosticPerfBaseline) {
             VerifyDepthBatches(mainBatchDraws, check); VerifyDepthBatches(mirrorBatchDraws, check);
             check(DepthDrawCount == mainBatchDraws.Count + mirrorBatchDraws.Count, "Depth command count differs from its visible groups.");
@@ -1058,6 +1222,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
     }
     internal unsafe void VerifySceneBuffers(Action<bool, string> check)
     {
+        if (FastDrawing) { check(FastDrawStats()[2] == 0, "Quick drawing reported an error."); return; }
         check(!diagnosticPerfBaseline && !rangeCacheOff, "Source mesh verification requires range ownership.");
         var frame=CurrentFrame;
         var seen=new HashSet<RangeObject>();int rank=0;
@@ -1351,6 +1516,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
                 beamVectors[start + 2 + row] = new Vector4(beamPoints[firstPoint].y, beamPoints[firstPoint + 1].y, beamPoints[firstPoint + 2].y, 0);
                 beamVectors[start + 5 + row] = new Vector4(beamIntensity[firstPoint], beamIntensity[firstPoint + 1], beamIntensity[firstPoint + 2], 0);
             }
+            beamMasks[beamCount] = range.viewMask;
             beamOwners[beamCount++] = owner;
         }
     }
@@ -1391,7 +1557,8 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         var owner = beamOwners[slot];
         int mask = 0;
         float fill = 0;
-        if (owner.renderer.enabled && !owner.renderer.forceRenderingOff && owner.gameObject.activeInHierarchy)
+        if (owner == null) { fill = .35f; mask = (int)beamMasks[slot]; } // Quick path: the headlight shader's own default.
+        else if (owner.renderer.enabled && !owner.renderer.forceRenderingOff && owner.gameObject.activeInHierarchy)
         {
             var material = owner.renderer.sharedMaterial;
             if (material != null && material.shader == headlightShader)
@@ -1516,7 +1683,43 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             case 4: return BlendMode.SrcAlpha; case 5: return BlendMode.OneMinusSrcAlpha; case 6: return BlendMode.DstAlpha; default: return BlendMode.OneMinusDstAlpha;
         }
     }
-    private unsafe Texture Texture(uint id, uint sampler)
+    private void UpdateMovingTexture()
+    {
+        if (movingTextureUnavailable) return;
+        uint index; ulong revision; IntPtr argb;
+        try
+        {
+            if (Idas3SceneGetMovingTexture(out index, out revision, out argb) == 0 || argb == IntPtr.Zero || index >= textureRecords.Length)
+            {
+                movingTexture = uint.MaxValue; movingPixels = IntPtr.Zero; return;
+            }
+        }
+        catch (EntryPointNotFoundException) { movingTextureUnavailable = true; return; }
+        bool repaint = index != movingTexture || revision != movingRevision;
+        movingTexture = index; movingRevision = revision; movingPixels = argb;
+        if (!repaint) return;
+        foreach (var entry in textureCache)
+        {
+            if ((uint)(entry.Key >> 32) != index || entry.Value == null || !entry.Value.isReadable) continue;
+            SetSourcePixels(entry.Value, argb, textureRecords[index].pixelCount);
+            entry.Value.Apply(true, false);
+        }
+    }
+    private static unsafe void SetSourcePixels(Texture2D texture, IntPtr argb, ulong count)
+    {
+        var pixels = NativeArrayUnsafeUtility.ConvertExistingDataToNativeArray<uint>(argb.ToPointer(), checked((int)count), Allocator.None);
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+        var safety = AtomicSafetyHandle.Create(); NativeArrayUnsafeUtility.SetAtomicSafetyHandle(ref pixels, safety);
+#endif
+        try { texture.SetPixelData(pixels, 0); }
+        finally
+        {
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+            AtomicSafetyHandle.Release(safety);
+#endif
+        }
+    }
+    private Texture Texture(uint id, uint sampler)
     {
         if (id >= textureRecords.Length) return Texture2D.whiteTexture;
         ulong key = ((ulong)id << 32) | sampler;
@@ -1529,18 +1732,9 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         var texture = new Texture2D((int)image.width, (int)image.height, TextureFormat.BGRA32, true, true) { name = "Original texture " + id + " sampler " + sampler };
         // The original bank carries mip0 only; native D3D GenerateMips builds
         // the rest. LoadRawTextureData expects the ENTIRE allocated mip chain.
-        var pixels = NativeArrayUnsafeUtility.ConvertExistingDataToNativeArray<uint>(image.argb.ToPointer(), checked((int)image.pixelCount), Allocator.None);
-#if ENABLE_UNITY_COLLECTIONS_CHECKS
-        var safety = AtomicSafetyHandle.Create(); NativeArrayUnsafeUtility.SetAtomicSafetyHandle(ref pixels, safety);
-#endif
-        try { texture.SetPixelData(pixels, 0); }
+        bool moving = id == movingTexture && movingPixels != IntPtr.Zero;
+        try { SetSourcePixels(texture, moving ? movingPixels : image.argb, image.pixelCount); }
         catch { Destroy(texture); throw; }
-        finally
-        {
-#if ENABLE_UNITY_COLLECTIONS_CHECKS
-            AtomicSafetyHandle.Release(safety);
-#endif
-        }
         texture.wrapModeU = (sampler & 1) != 0 ? TextureWrapMode.Clamp : (sampler & 4) != 0 ? TextureWrapMode.Mirror : TextureWrapMode.Repeat;
         texture.wrapModeV = (sampler & 2) != 0 ? TextureWrapMode.Clamp : (sampler & 8) != 0 ? TextureWrapMode.Mirror : TextureWrapMode.Repeat;
         // Point-sampled source materials crawl above the cabinet resolution,
@@ -1549,7 +1743,7 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
         bool filtered = (sampler & 16) != 0 || Screen.height > 480;
         texture.filterMode = filtered ? FilterMode.Trilinear : FilterMode.Point;
         texture.anisoLevel = filtered ? 16 : 1;
-        texture.Apply(true, true); textureCache.Add(key, texture); return texture;
+        texture.Apply(true, !moving); textureCache.Add(key, texture); return texture;
     }
     private static Matrix4x4 NativeMatrix(float[] words, int offset)
     {
@@ -1676,6 +1870,11 @@ public sealed class Idas3SceneRenderer : MonoBehaviour
             if (mirror) mirror.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque, mirrorAlphaDepth);
             mirrorAlphaDepth.Release(); mirrorAlphaDepth = null;
         }
+        if (fastMain != null) { if (main) main.RemoveCommandBuffer(CameraEvent.AfterForwardOpaque, fastMain); fastMain.Release(); fastMain = null; }
+        if (fastMirror != null) { if (mirror) mirror.RemoveCommandBuffer(CameraEvent.AfterForwardOpaque, fastMirror); fastMirror.Release(); fastMirror = null; }
+        ChooseWorkers(false);
+        if (keepMirror != null) { if (mirror) mirror.RemoveCommandBuffer(CameraEvent.AfterForwardAlpha, keepMirror); keepMirror.Release(); keepMirror = null; }
+        if (fastWanted) { FastClose(); Idas3ImportedDraw.SetAvailable(false, true); }
         framesBuffer?.Release(); lightsBuffer?.Release(); fogBuffer?.Release();
         if (sceneIndexScratch.IsCreated) sceneIndexScratch.Dispose();
         foreach (var item in objects) {

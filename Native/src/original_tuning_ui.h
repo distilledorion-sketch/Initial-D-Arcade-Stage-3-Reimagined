@@ -17,6 +17,8 @@ struct OriginalTuningUiDescription {
 struct OriginalTuningUiGlyph {std::uint32_t index=0;float x=0,y=0,z=0,size=26;};
 class OriginalTuningUi {
 public:
+    // The shop's "... TYPE" picture for a part's sixth word, or -1.
+    static int extraPicture(std::uint32_t index);
     static OriginalTuningUi load(const std::filesystem::path& gameRoot);
     static void applyChoiceColors(NativeModelChunk&,bool selected);
     static OriginalTuningUiDescription optionalDescription(const original::OriginalTuningChild&,const original::OriginalTuningData&);

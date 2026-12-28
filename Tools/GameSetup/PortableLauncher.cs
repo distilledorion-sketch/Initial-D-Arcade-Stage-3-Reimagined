@@ -124,7 +124,17 @@ internal static class PortableLauncher
     {
         string recipeFolder = region == "gds-0032c" ? Path.Combine(Setup, @"regions\gds-0032c") : Setup;
         return String.Join("\n", region, Read(Path.Combine(Setup, "package-version.txt")), Hash(Path.Combine(recipeFolder, "native-recipe.json")),
-            File.GetLastWriteTimeUtc(Path.Combine(Cache, "disc-receipt.json")).Ticks.ToString());
+            File.GetLastWriteTimeUtc(Path.Combine(Cache, "disc-receipt.json")).Ticks.ToString(), Added());
+    }
+
+    // The added features' files, and any disc image put in rom since: a new one is looked at on the next start.
+    static string Added()
+    {
+        string added = Path.Combine(Data, @"StreamingAssets\ArcadeAccuracy"), rom = Path.Combine(Root, "rom");
+        string made = String.Join(" ", new [] { "reflections", "story" }.Select(n => File.Exists(Path.Combine(added, n, "receipt.json"))));
+        if (!Directory.Exists(rom)) return made;
+        return made + " " + String.Join("|", new DirectoryInfo(rom).GetFiles().Where(f => new [] { ".chd", ".iso", ".bin" }.Contains(f.Extension.ToLowerInvariant()))
+            .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Select(f => f.Name + "," + f.Length));
     }
 
     static bool Prepared()

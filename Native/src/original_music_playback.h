@@ -9,7 +9,7 @@
 namespace idas3 {
 struct OriginalMusicPlaybackStatistics {
     std::uint64_t samples=0,songsStarted=0,notesStarted=0,noteOffs=0,parameterChanges=0,volumeChanges=0,fades=0,stops=0;
-    std::uint64_t percussionChokes=0,legatoRetunes=0;
+    std::uint64_t percussionChokes=0,legatoRetunes=0,slides=0;
     // A retune that found no voice to move is a note the melody loses.
     std::uint64_t retunesUnmatched=0,retunesFlagRejected=0,retunesNoChannel=0;
     std::uint64_t configuresSeen=0,configuresApplied=0,configuresReleaseSkipped=0;
@@ -53,6 +53,7 @@ public:
     // missing instrument can be named rather than guessed at. The game never
     // sets this; ~0u is every channel.
     void setDiagnosticChannel(unsigned channel){diagnosticChannel_=channel;}
+    void prepare(unsigned cue){require(cue);}
     bool playing()const;
     unsigned activeVoices()const{return pool_.activeVoices();}
     std::uint64_t samplePosition()const;
@@ -65,7 +66,11 @@ private:
         OriginalMusicVolumeContext volume;
         unsigned group=0;
         bool releasing=false;
+        // Remaining distance to the note's own pitch, 256 units a semitone.
+        std::int32_t slide=0;
+        std::uint16_t targetPitch=0;
     };
+    struct ChannelSlide { unsigned previousKey=60;std::int32_t distance=0,step=0; };
     // Every cue of the source BGM table, loaded on the request that names it.
     // Decoding all 39 banks up front costs seconds and 12MB for scores a given
     // session may never reach, and the source loads one bank at a time too.
@@ -77,6 +82,8 @@ private:
     std::vector<Note> notes_;
     OriginalMusicTrackControl track_;
     OriginalMusicPlaybackStatistics stats_;
+    std::array<ChannelSlide,16> slides_{};
+    unsigned slideCursor_=0;
     std::uint64_t nextNote_=1;
     unsigned timerPhase_=0,diagnosticChannel_=~0u;
     SourceCommandOutput commandOutput_;
@@ -85,6 +92,8 @@ private:
     void dispatch(const OriginalMusicSequenceEvent& event);
     void control(std::uint32_t word,unsigned argument);
     void updateVolumes();
+    void beginSlide(std::uint32_t command);
+    void advanceSlides();
     void setVolume(Note& note);
     const OriginalMusicSample& sample(unsigned cue,unsigned sourceId)const;
 };

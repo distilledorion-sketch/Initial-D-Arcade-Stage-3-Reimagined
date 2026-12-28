@@ -1,4 +1,5 @@
 #include "original_rival_dialog.h"
+#include "character_names.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -118,6 +119,26 @@ void appendJis(OriginalDialogLine& line,std::string_view jis,bool proportional){
         i+=2;
     }
 }
+// Speaker labels are authored as double-byte capitals, spaces and full stops.
+std::string speakerLabel(std::string_view jis){
+    std::string text;
+    if(!characterNamesActive())return std::string(jis);
+    for(std::size_t i=0;i+1<jis.size();i+=2){
+        const auto b0=static_cast<unsigned char>(jis[i]),b1=static_cast<unsigned char>(jis[i+1]);
+        if(b0==0xa3)text.push_back(char(b1-0x80));
+        else if(b0==0xa1&&b1==0xa1)text.push_back(' ');
+        else if(b0==0xa1&&b1==0xa5)text.push_back('.');
+        else return std::string(jis);
+    }
+    const auto renamed=withCharacterNames(text);
+    if(renamed==text)return std::string(jis);
+    std::string out;
+    for(const char c:renamed){
+        const auto code=asciiToJis[static_cast<unsigned char>(c)-32u];
+        out.push_back(char(code>>8));out.push_back(char(code&0xff));
+    }
+    return out;
+}
 void pushWait(OriginalDialogLine& line,std::uint32_t frames){   // 0C70E0
     if(line.waitCount>=line.waitGlyph.size())return;
     line.waitGlyph[line.waitCount]=std::uint32_t(line.glyphs.size());
@@ -125,8 +146,8 @@ void pushWait(OriginalDialogLine& line,std::uint32_t frames){   // 0C70E0
     ++line.waitCount;
 }
 // 0C6FE0 page timer; the return is 0C6FA0's completion test.
-bool stepTextTimer(OriginalDialogLine& line){
-    ++line.tick;
+bool stepTextTimer(OriginalDialogLine& line,bool viewHeld){
+    line.tick+=viewHeld?7:1;
     if(line.waitHead<line.waitCount&&line.waitGlyph[line.waitHead]==line.revealed){
         if(line.tick>line.waitFrames[line.waitHead]){line.tick=0;++line.waitHead;}
     }else if(line.tick>line.interval){
@@ -264,11 +285,11 @@ void Interpreter::dispatch(char command){
         // Export added the speaker name and separator to the start of a line.
 #ifndef IDAS3_JAPANESE_PLAYER
         if(!s.name.japanese){
-            if(s.buntaChallenge)appendJis(s.name,buntaSpeakerName,true);
+            if(s.buntaChallenge)appendJis(s.name,speakerLabel(buntaSpeakerName),true);
             else{
                 const auto first=std::uint32_t(speakerNameLists[s.character<31?s.character:0].first);
                 const auto count=std::uint32_t(speakerNameLists[s.character<31?s.character:0].second);
-                if(count)appendJis(s.name,speakerNameStrings[first+(n<count?n:0)],true);
+                if(count)appendJis(s.name,speakerLabel(speakerNameStrings[first+(n<count?n:0)]),true);
             }
             appendJis(s.name,nameSeparator,true);
         }
@@ -586,7 +607,7 @@ std::uint32_t stepOriginalRivalDialog(OriginalRivalDialogState& s,const Original
             s.scriptPhase=1;
         }else if(s.scriptPhase==1)s.scriptPhase=2;
         else if(s.scriptPhase==2){
-            if(stepTextTimer(s.text)){
+            if(stepTextTimer(s.text,s.viewHeld)){
                 if(!s.endFlag)s.scriptPhase=0;
                 else{s.frame68=0;s.scriptPhase=3;}
             }

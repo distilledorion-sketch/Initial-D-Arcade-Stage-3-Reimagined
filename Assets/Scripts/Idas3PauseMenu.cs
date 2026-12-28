@@ -583,7 +583,7 @@ public sealed partial class Idas3PauseMenu : MonoBehaviour
             if(Button(new Rect(282,197,692,43),Updates?.ButtonLabel??"CHECK FOR UPDATES",selection==1,AttractOptions&&Updates!=null&&Updates.CanActivate)){selection=1;Updates.Activate();}
             Text(new Rect(288,273,681,70),!AttractOptions?"Return to the title screen to check for updates.":Updates?.Message??"Update checking is unavailable.",wrapped);
             Text(new Rect(288,367,681,30),"INSTALLED VERSION",small);
-            Text(new Rect(288,398,681,40),"v"+Application.version,label);
+            Text(new Rect(288,398,681,40),"v"+Idas3CommunityTimes.ShownVersion,label);
         }
         bool unsaved=tab==3?bindings!=null&&bindings.HasUnsavedChanges:options.HasUnsavedChanges;
         string error=tab==3?bindings?.LastError:options.LastError;

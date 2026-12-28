@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -11,8 +12,8 @@ internal sealed class PortableSetup : IDisposable
 {
     readonly string root = PortableLauncher.Root, data = PortableLauncher.Data, user = PortableLauncher.User;
     readonly string cache = PortableLauncher.Cache, setup = PortableLauncher.Setup;
-    readonly Form window;
-    readonly Label status;
+    readonly SetupWindow window;
+    readonly SetupProgress progress;
     readonly string transcript;
 
     internal PortableSetup()
@@ -20,10 +21,10 @@ internal sealed class PortableSetup : IDisposable
         string logs = PortableLauncher.Folder(Path.Combine(user, "Logs"));
         transcript = Path.Combine(logs, "Preparation-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + "-" + Process.GetCurrentProcess().Id + ".log");
         if (!PortableLauncher.Quiet) {
-            window = new Form { Text = PortableLauncher.Title + " Setup", Width = 510, Height = 115, ControlBox = false,
-                                StartPosition = FormStartPosition.CenterScreen };
-            status = new Label { Dock = DockStyle.Fill, Padding = new Padding(12), Text = "Preparing game files..." };
-            window.Controls.Add(status);
+            window = new SetupWindow(PortableLauncher.Title + " Setup", "Checking your game",
+                "The game's files are made from your own discs. That takes a while once; after that the game starts right away." + Environment.NewLine +
+                "You can use your PC for other things meanwhile. Keep this window open, or minimise it.");
+            progress = new SetupProgress(window, Path.Combine(setup, "progress.json"));
             window.Show();
             Application.DoEvents();
         }
@@ -33,7 +34,8 @@ internal sealed class PortableSetup : IDisposable
 
     int Tool(string script, string[] args, string task, out string result, params int[] allowed)
     {
-        if (status != null) { status.Text = task; status.Refresh(); }
+        if (progress != null) progress.Begin(task);
+        var arrived = new ConcurrentQueue<string>();
         string python = PortableLauncher.SafePath(Path.Combine(setup, @"python\python.exe"));
         var options = new [] { "-B", "-u", "-X", "utf8", PortableLauncher.SafePath(Path.Combine(setup, script)) }.Concat(args);
         var start = new ProcessStartInfo(python, PortableLauncher.Arguments(options)) {
@@ -49,16 +51,21 @@ internal sealed class PortableSetup : IDisposable
             log.AutoFlush = true;
             log.WriteLine(task + " (" + script + " " + args[0] + ")");
             process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
-                if (e.Data != null) lock (log) { log.WriteLine(e.Data); stdout.AppendLine(e.Data); }
+                if (e.Data != null) lock (log) { log.WriteLine(e.Data); stdout.AppendLine(e.Data); arrived.Enqueue(e.Data); }
             };
             process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
                 if (e.Data != null) lock (log) { log.WriteLine(e.Data); if (e.Data.Trim().Length > 0) lastError = e.Data; }
             };
             process.Start();
             process.BeginOutputReadLine(); process.BeginErrorReadLine();
-            while (!process.WaitForExit(100)) if (window != null) Application.DoEvents();
+            while (!process.WaitForExit(100)) if (progress != null) {
+                string line;
+                while (arrived.TryDequeue(out line)) progress.Line(line);
+                progress.Show();
+            }
             process.WaitForExit(); // Finish both redirected streams before reading their result.
             result = stdout.ToString().Trim();
+            if (progress != null) progress.End();
             if (process.ExitCode != 0 && !allowed.Contains(process.ExitCode)) {
                 if (lastError.Length == 0) lastError = result.Split('\n').Last().Trim();
                 throw new IOException(task + " failed (" + script + " " + args[0] + ", exit code " + process.ExitCode + ")." +
@@ -80,6 +87,7 @@ internal sealed class PortableSetup : IDisposable
         if (PortableLauncher.Quiet) return null;
         using (var dialog = new OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true }) {
             if (directory != null) dialog.InitialDirectory = directory;
+            if (window != null) window.Detail(title);
             return dialog.ShowDialog(window) == DialogResult.OK ? dialog.FileName : null;
         }
     }
@@ -144,6 +152,21 @@ internal sealed class PortableSetup : IDisposable
         if (!PortableLauncher.Quiet) MessageBox.Show(window, "Game files verified.", PortableLauncher.Title);
     }
 
+    const string Extracting = "Reading the Arcade Stage 3 disc", Finishing = "Finishing and saving disk space", Updating = "Updating the game's files",
+                 Activating = "Reading the Arcade Stage 3 disc for the update";
+
+    void Plan(bool ready, bool shadows, bool story)
+    {
+        if (progress == null) return;
+        var steps = ready ? new List<string> { "Update the game's files" }
+                          : new List<string> { "Read the Arcade Stage 3 disc", "Build the courses, sound, menus and cars", "Finish and save disk space" };
+        var tasks = ready ? new List<string> { "0|" + Updating } : new List<string> { "0|" + Extracting, "2|" + Finishing };
+        if (ready && !shadows) { tasks.Add(steps.Count + "|" + Shadows); steps.Add("Make reflections and car shadows"); }
+        if (story) { tasks.Add(steps.Count + "|" + Story); steps.Add("Make Story mode and its roads from Special Stage"); }
+        window.Heading(ready ? "Getting your game ready" : "Setting up your game");
+        progress.Plan(steps.ToArray(), tasks.ToArray());
+    }
+
     internal void Prepare(bool installOnly)
     {
         if (Directory.Exists(Path.Combine(cache, "data")) && !File.Exists(Path.Combine(cache, "disc-receipt.json")))
@@ -172,19 +195,73 @@ internal sealed class PortableSetup : IDisposable
             Run(Portable, "Verifying the installed disc", "import", "--region", region, "--chd", original);
         if (ready && Path.IsPathRooted(previous) && !File.Exists(Pic(region))) Security(region, false, original);
         string[] extract = { "--chd", DiscPath(region), "--security", Pic(region), "--output", cache };
-        if (!ready) {
-            if (!Security(region, true, original)) throw new IOException("Setup needs the matching " + Path.GetFileName(Pic(region)) + " or arcade ZIP.");
-            Run(Disc, "Extracting original disc assets", extract);
-        }
+        if (!ready && !Security(region, true, original)) throw new IOException("Setup needs the matching " + Path.GetFileName(Pic(region)) + " or arcade ZIP.");
+        string story = StoryDisc();
+        bool shadows = File.Exists(Path.Combine(data, @"StreamingAssets\ArcadeAccuracy\reflections\receipt.json"));
+        Plan(ready, shadows, story.Length > 0);
+        if (!ready) Run(Disc, Extracting, extract);
         string unused;
-        int activation = Tool(Disc, new [] { "--activate", "--chd", DiscPath(region), "--output", cache }, "Preparing the installed game files", out unused, 3, 4);
+        int activation = Tool(Disc, new [] { "--activate", "--chd", DiscPath(region), "--output", cache }, ready ? Updating : Finishing, out unused, 3, 4);
         if (activation != 0) {
             if (!Security(region, true, original)) throw new IOException("Updating this installation needs the matching arcade security file.");
-            if (activation == 4) Run(Disc, "Upgrading the previous disc extraction", extract);
-            Run(Disc, "Activating the upgraded files", new [] { "--activate" }.Concat(extract).ToArray());
+            if (activation == 4) {
+                if (progress != null) progress.Add(0, Extracting);
+                Run(Disc, Extracting, extract);
+            }
+            if (progress != null) progress.Add(0, Activating);
+            Run(Disc, Activating, new [] { "--activate" }.Concat(extract).ToArray());
         }
+        Added(region, story);
+        if (window != null) window.Done("Ready to play");
         // An interrupted write simply causes preparation to be checked again.
         File.WriteAllText(PortableLauncher.SafePath(PortableLauncher.Marker), PortableLauncher.Stamp(region));
+    }
+
+    // Reflections, car shadows and Story mode come from the player's own discs too. The game runs without any of them.
+    const string AddedFiles = "disc_added.py", Shadows = "Making reflections and car shadows", Story = "Making Story mode and its roads";
+    string AskedFile { get { return PortableLauncher.SafePath(Path.Combine(user, "story-asked-v1.txt")); } }
+    bool picked;
+
+    void Added(string region, string story)
+    {
+        string unused;
+        try { Tool(AddedFiles, new [] { "reflections", "--chd", DiscPath(region), "--security", Pic(region) }, Shadows, out unused, 3); }
+        catch (IOException e) { Note("Reflections and car shadows could not be made. The game works without them.", e); }
+        if (story.Length == 0) return;
+        try { Tool(AddedFiles, new [] { "story", "--image", story }, Story, out unused); }
+        catch (IOException e) {
+            if (picked) File.Delete(AskedFile); // Ask again next time.
+            Note("Story mode or its roads could not be made. Everything else works.", e);
+        }
+    }
+
+    // Asked before the long work begins, so that nobody has to wait for a question. Empty when there is nothing to make.
+    string StoryDisc()
+    {
+        string found, asked = AskedFile;
+        try {
+            if (Tool(AddedFiles, new [] { "find-story" }, "Looking for a Special Stage disc", out found, 3) == 3) {
+                if (PortableLauncher.Quiet || File.Exists(asked)) return "";
+                File.WriteAllText(asked, "Put your Special Stage disc image in the rom folder to add Story mode and its four roads.");
+                if (Ask("Do you have Initial D Special Stage for PlayStation 2?" + Environment.NewLine + Environment.NewLine +
+                        "Story mode and four extra roads (Enna, Momiji, Myogi and Usui) are made from your own copy of that disc. Maps you already have are kept. Choose Yes to select its disc image (.chd, .iso or .bin) now." + Environment.NewLine +
+                        "Choose No to play without them. To add them later, put the disc image in the game's rom folder and start the game.",
+                        MessageBoxButtons.YesNo) != DialogResult.Yes) return "";
+                found = Pick("Select your Initial D Special Stage disc image", "PlayStation 2 disc image (*.chd;*.iso;*.bin)|*.chd;*.iso;*.bin", null);
+                if (found == null) return "";
+                picked = true;
+            }
+            return found;
+        } catch (IOException e) {
+            Note("The Special Stage disc could not be looked for. Everything else works.", e);
+            return "";
+        }
+    }
+
+    void Note(string message, IOException e)
+    {
+        File.AppendAllText(PortableLauncher.SafePath(transcript), message + Environment.NewLine + e.Message + Environment.NewLine);
+        if (!PortableLauncher.Quiet) MessageBox.Show(window, message + Environment.NewLine + Environment.NewLine + e.Message, PortableLauncher.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     static Dictionary<string, object> ObjectValue(object value) { return (Dictionary<string, object>)value; }

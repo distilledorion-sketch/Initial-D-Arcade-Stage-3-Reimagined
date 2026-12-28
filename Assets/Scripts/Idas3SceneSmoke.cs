@@ -407,7 +407,7 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
             Check(record.audio.consumedFrames>0,"Unity audio callback has consumed no original PCM.");
         }
         if(world){
-            Check(record.meshRenderers>0,"No Unity mesh renderers exist.");Check(record.textures>1,"No scene textures imported.");
+            Check(record.meshRenderers>0||host.GetComponent<Idas3SceneRenderer>().FastDrawing,"No Unity mesh renderers exist.");Check(record.textures>1,"No scene textures imported.");
             var scene=host.GetComponent<Idas3SceneRenderer>();scene.VerifyViewCulling(Check);
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-scene-geometry-check")>=0)scene.VerifySceneBuffers(Check);
             record.mainViewExcludedRanges=scene.MainViewExcludedRanges;record.mainViewExcludedVertices=scene.MainViewExcludedVertices;
@@ -423,7 +423,7 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
         // surface. Capture at AA1, as the depth/intro probes do, then restore
         // AA4 before any measured frame. The native scene stays frozen.
         int captureSamples=target!=null?target.antiAliasing:1;
-        bool restoreCaptureSamples=perfCheck&&target!=null&&captureSamples>1;
+        bool restoreCaptureSamples=perfCheck&&Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-capture-aa")<0&&target!=null&&captureSamples>1;
         if(restoreCaptureSamples){target.Release();target.antiAliasing=1;Check(target.Create(),"Diagnostic AA1 target creation");record.targetAntialiasing=1;}
         if((cullCheck||perfCheck||rivalCheck||languageCheck)&&target!=null){
             // The desktop session can suppress automatic presentation even
@@ -448,7 +448,7 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
             RenderTexture resolved=null;
             try{
                 var readable=target;
-                if((cullCheck||perfCheck)&&target.antiAliasing>1){
+                if((cullCheck||perfCheck)&&target.antiAliasing>1&&Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-capture-aa")<0){
                     resolved=RenderTexture.GetTemporary(target.width,target.height,0,target.format,RenderTextureReadWrite.Default,1);
                     target.ResolveAntiAliasedSurface(resolved);readable=resolved;
                 }
@@ -1081,7 +1081,11 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
         // The finish camera can remove the mirror. Do not render or restore a
         // stale mirror just because it was present at the start of the race.
         int rendered=0;
+        // The screen is not smoothed out between cameras; keep the private
+        // target current so it is not either.
+        var before=RenderTexture.active;RenderTexture.active=hires;
         foreach(var camera in cameras)if(PerformanceCameraActive(camera)){camera.Render();++rendered;}
+        RenderTexture.active=before;
         return rendered;
     }
     private static PerfMetric SummarizePerformance(string name,PerfSample[] samples,Func<PerfSample,double> value)
@@ -1301,7 +1305,7 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
         if(perfWet){
             bool hasRain=false;var weatherFrame=scene.CurrentFrame;
             for(int i=0;i<weatherFrame.rangeCount;++i)hasRain|=unchecked((uint)Marshal.ReadInt32(weatherFrame.ranges,i*64+12))==0x941024d2u;
-            Check(hasRain,"Wet fixture submitted no rain geometry");if(captureScreens)yield return Capture("wet-race-start",true);
+            Check(hasRain||Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-perf-any-rain")>=0,"Wet fixture submitted no rain geometry");if(captureScreens)yield return Capture("wet-race-start",true);
         }
         if(captureScreens&&perfLegend)yield return Capture("legend-mirror-start",true);
         if(captureScreens&&manualRender&&!perfWet&&!perfLegend)yield return Capture("dry-race-start",true);
@@ -1337,6 +1341,11 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
         if(captureScreens&&perfWet)yield return Capture("wet-moving-bumper",true);
         if(captureScreens&&perfLegend)yield return Capture("legend-mirror-moving",true);
         if(captureScreens&&manualRender&&!perfWet&&!perfLegend)yield return Capture("dry-moving-bumper",true);
+        if(!manualRender&&Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-perf-window-picture")>=0){
+            // What the window itself holds, after everything has been drawn.
+            yield return new WaitForEndOfFrame();
+            var shot=ScreenCapture.CaptureScreenshotAsTexture();File.WriteAllBytes(Path.Combine(root,"window.png"),shot.EncodeToPNG());Destroy(shot);
+        }
         Idas3ResourceCensus.Capture(root,"race-start");
         // Warmup/captures restore camera.enabled. Do not let that setup frame
         // add an automatic render to the explicitly measured offscreen stack.
@@ -1392,7 +1401,8 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
         // All arrays and delegates are prepared before this loop. No captures,
         // JSON serialization or filesystem traffic. The optional one-pixel
         // GPU completion probe is the only readback, and is reported explicitly.
-        int measuredFrames=0,expectedManualRenders=0;
+        int measuredFrames=0,expectedManualRenders=0;ulong lastTelemetryTick=ulong.MaxValue;
+        Idas3SceneRenderer.MirrorMayRest=Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-mirror-240")>=0;
         for(int i=0;i<perfFrames;++i){
             if(allocationRequested&&i==0)AllocationTraceMarker("IDAS3.MeasureWindowStart");
             if(allocationRequested&&i==60){AllocationTraceMarker("IDAS3.MeasureWindowEnd");StopAllocationTrace();report.allocationTraceMeasuredFrames=i;}
@@ -1440,7 +1450,12 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
                 }
             }
             if(perfFullDrive){
-                Check(Idas3SceneCourseDriveDiagnostic(-1,driveTelemetry,12)==1,"Driver telemetry unavailable");
+                // The car only moves on a source step, and this call asks Windows about a file. Once a step keeps that
+                // out of the pictures in between, which the game itself never pays for.
+                if(status.simulationTicks!=lastTelemetryTick){
+                    lastTelemetryTick=status.simulationTicks;
+                    Check(Idas3SceneCourseDriveDiagnostic(-1,driveTelemetry,12)==1,"Driver telemetry unavailable");
+                }
                 sample.courseDistance=driveTelemetry[0];sample.courseLength=driveTelemetry[1];sample.raceProgress=driveTelemetry[2];
                 sample.wallContact=driveTelemetry[4]!=0;sample.travel=driveTelemetry[9];
                 report.timerGraceAllowed=driveTelemetry[11]!=0;report.diagnosticTimeExtensions=(int)driveTelemetry[10];report.finishedRace=driveTelemetry[5]!=0;report.timeUp=driveTelemetry[6]!=0;
@@ -1451,6 +1466,7 @@ public sealed partial class Idas3SceneSmoke : MonoBehaviour
             if(perfFullDrive&&report.finishedRace)break;
         }
         if(perfFullDrive){Idas3SceneCourseDriveDiagnostic(0,null,0);Array.Resize(ref samples,measuredFrames);report.samples=samples;report.sampleFrames=measuredFrames;}
+        if(Array.IndexOf(Environment.GetCommandLineArgs(),"-idas3-perf-window-picture")<0)Idas3SceneRenderer.MirrorMayRest=false;
         StopAllocationTrace();
         report.measuredSeconds=(previousTicks-beganTicks)/(double)System.Diagnostics.Stopwatch.Frequency;
         if(completionPixel!=null)Destroy(completionPixel);

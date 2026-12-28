@@ -34,7 +34,7 @@ class OriginalReplayLeafSystem {
 public:
     // E2BD2 passes 300 to D44C0; its default of 80 is not used by replay.
     static constexpr unsigned capacity=300;
-    OriginalReplayLeafSystem(){order_.reserve(capacity);}
+    explicit OriginalReplayLeafSystem(unsigned limit=capacity):limit_(std::min(limit,capacity)){order_.reserve(capacity);}
     void reset(){order_.clear();occupied_.fill(false);admitted_=0;wake_={};cooldown_=0;}
     std::span<const unsigned> order()const{return order_;}
     const OriginalLeafParticle& particle(unsigned index)const{return particles_.at(index);}
@@ -46,7 +46,7 @@ public:
     template<class Random> void emit(const std::array<float,3>& position,
             const std::array<float,3>& velocity,Random&& random){
         for(unsigned model=4;model<=6;++model){
-            if(order_.size()==capacity)continue;
+            if(order_.size()>=limit_)continue;
             const unsigned slot=unsigned(std::find(occupied_.begin(),occupied_.end(),false)-occupied_.begin());
             auto origin=position;if(model==5)origin[0]+=.1f;else if(model==6)origin[0]-=.1f;
             initializeOriginalLeafParticle(particles_[slot],origin,velocity,model,random);
@@ -72,6 +72,6 @@ private:
     std::array<bool,capacity> occupied_{};
     std::vector<unsigned> order_;
     OriginalLeafWake wake_;
-    unsigned admitted_=0,cooldown_=0;
+    unsigned admitted_=0,cooldown_=0,limit_=capacity;
 };
 } // namespace idas3::original

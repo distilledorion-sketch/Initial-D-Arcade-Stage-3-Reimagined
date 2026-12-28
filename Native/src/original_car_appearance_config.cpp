@@ -1,5 +1,6 @@
 #include "original_car_appearance_config.h"
 #include "original_car_color_catalog.h"
+#include "shared_rims.h"
 #include <stdexcept>
 
 namespace idas3::original {
@@ -25,10 +26,21 @@ void applyOriginalCarAppearanceCall(OriginalCarAppearanceConfig& s,std::uint32_t
     case 0x0c028480:field(7,7,mapped(value));break;
     case 0x0c0284c0:field(10,7,mapped(value));break;
     case 0x0c028500:field(13,7,mapped(value));break;
-    case 0x0c028540:field(16,7,mapped(value));break;
+    case 0x0c028540:
+        s.sharedSpoiler=0;
+        if(value>=sharedSpoilerSetter){
+            if(!sharedSpoilerFits(s.car,value-sharedSpoilerSetter+1))throw std::out_of_range("Shared spoiler");
+            s.sharedSpoiler=value-sharedSpoilerSetter+1;value=0;
+        }
+        field(16,7,mapped(value));break;
     case 0x0c028580:field(19,7,mapped(value));break;
     case 0x0c0285c0:{
         constexpr std::array<std::uint32_t,7> car19{0,1,2,6,3,4,5},car27{0,1,2,5,3,4,6};
+        s.sharedRim=0;
+        if(value>=sharedRimSetter){
+            if(value-sharedRimSetter>=sharedRimSources.size())throw std::out_of_range("Shared rim");
+            s.sharedRim=value-sharedRimSetter+1;value=0;
+        }
         if(s.car==19)value=car19.at(value);
         if(s.car==27)value=car27.at(value);
         field(22,7,mapped(value));break;
@@ -46,7 +58,7 @@ void applyOriginalCarAppearanceCall(OriginalCarAppearanceConfig& s,std::uint32_t
 }
 OriginalCarAppearanceConfig originalPlayerAppearanceConfig(const OriginalBattleProfile& profile,std::uint32_t materialVariant){
     OriginalCarAppearanceConfig out(profile.u(16));
-    for(unsigned slot:{0u,2u,1u,3u,4u,5u,6u,7u,9u})applyOriginalCarAppearanceCall(out,0x0c0287a0,slot,profile.byte(156+slot));
+    for(unsigned slot:{0u,2u,1u,3u,4u,5u,6u,7u,9u})applyOriginalCarAppearanceCall(out,0x0c0287a0,slot,wornPart(profile,slot));
     applyOriginalCarAppearanceCall(out,0x0c028660,originalCarPresentationColor(out.car,profile.u(64)));
     if(profile.u(64)>=originalCarColorCounts[out.car]&&profile.u(64)<carPaintCount)
         out.customPaintRgb=carPaintPalettes[out.car][profile.u(64)];

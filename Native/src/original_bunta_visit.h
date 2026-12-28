@@ -8,7 +8,7 @@ namespace idas3::original {
 class OriginalBuntaVisit {
 public:
     struct Setup { bool beforeRace=true;std::uint32_t resultStatus=0,playerCar=0; };
-    struct Input { bool skip=false; };
+    struct Input { bool skip=false,viewHeld=false; };
     static bool available(const std::filesystem::path& root);
     void load(const std::filesystem::path& root){scene_.load(root);}
     bool loaded()const{return scene_.loaded()&&scene_.data().hasBunta();}

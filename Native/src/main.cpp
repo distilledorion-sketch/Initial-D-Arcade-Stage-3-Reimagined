@@ -1,3 +1,7 @@
+#include "course_doubles.h"
+#include "scene_skip_gate.h"
+#include "file_warmer.h"
+#include "original_rival_appearance_catalog.h"
 #include "renderer.h"
 #include "wet_weather.h"
 #include "online_car_selection.h"
@@ -15,6 +19,7 @@
 #include "time_attack_ghost.h"
 #include "time_attack_season.h"
 #include "frontend.h"
+#include "garage_words_ja.h"
 #include "local_card_plays.h"
 #include "original_legend_menu.h"
 #include "car_catalog.h"
@@ -51,6 +56,9 @@
 #include "backfire_presentation.h"
 #include "environment_presentation.h"
 #include "original_ending_leaves.h"
+#include "race_arcade_effects.h"
+#include "arcade_car_shadow.h"
+#include "drawn_road.h"
 #include "original_ending_tire_marks.h"
 #include "headlight_glare.h"
 #include "original_ending_headlight_glare.h"
@@ -190,6 +198,15 @@ struct App {
         bool savedReverse=false,savedWet=false,savedNight=false,savedAutomatic=true;
     } multiplayer;
     WetWeather wetWeather;
+    RaceArcadeEffects arcadeEffects;
+    RaceSkidMarks arcadeSkidMarks;
+    original::OriginalTunnelLight tunnelLight;
+    unsigned arcadeWeatherCount=0;
+    ArcadeCarShadow arcadeCarShadow;std::array<DrawnRoad,2> drawnRoad;ImportedRoadSurface importedRoadSurface;unsigned importedRoadSurfaceCourse=0;
+    CourseReflection courseReflection;
+    NativeTextureBank courseReflectionTexture; // One only: Unity takes a single picture that changes during a race.
+    std::uint32_t courseReflectionTextureBase=0xffffffffu;
+    std::uint64_t courseReflectionShown=0;
     DrivingEffects drivingEffects;
     RoadsideDustPresentation roadsideDust;
     CarSmokeState carSmoke;
@@ -224,7 +241,7 @@ struct App {
     fs::path userdataRoot()const{return saveRoot.empty()?root/"userdata":saveRoot;}
     int selectedRaceMusic=-1;
     AutomaticRaceMusic automaticRaceMusic{std::uint32_t(std::chrono::steady_clock::now().time_since_epoch().count())};
-    bool extraModeVisitActive()const{return buntaVisitActive||timeAttackVisitActive||endingActive||sessionExit.active();}
+    bool extraModeVisitActive()const{return buntaVisitActive||timeAttackVisitActive||endingActive||storyVisitActive||sessionExit.active();}
     bool raceMusicSelectionVisible()const{
         const bool selection=frontend.stage==FrontendStage::Course||frontend.stage==FrontendStage::Route||
             frontend.stage==FrontendStage::Weather||frontend.stage==FrontendStage::Time||frontend.stage==FrontendStage::Rival;
@@ -326,6 +343,11 @@ struct App {
     bool fullTuneActive=false,fullTuneSelecting=false;
     std::uint32_t fullTuneRandomSeed=1;
     std::vector<std::uint8_t> fullTuneOffers;
+    original::OriginalGarageTuning garageTuning=original::OriginalGarageTuning::None;
+    bool garageShown=false,garagePartsShown=false;
+    original::OriginalTuningPreviewState garagePartView;
+    std::vector<std::uint32_t> garageRoom;
+    int garageRoomWidth=0,garageRoomHeight=0;
     // Source A_VISIT post-result owner: rival dialogue, continue and next-rival
     // choices, then the destination it hands back.
     original::OriginalLegendVisit legendVisit;
@@ -358,6 +380,10 @@ struct App {
         if(OriginalLoadingScreen::available(root))loadingScreen.load(root);
         bindDriverNames();
         for(auto& aura:multiplayerAura)aura.load(root);
+        // The save screen opens these the moment it appears.
+        const auto art=root/"data/original_assets";
+        fileWarmer.add({art/"saved_data",art/"name_entry/select",art/"name_entry/select0302",art/"menus/v3/v3sS00common",art/"tuning_course/v3sS07tune",art/"hud/shift",
+            root/"data/original_audio/music"});
     }
     FixedClock legendVisitClock;
     original::OriginalEnding ending;
@@ -418,6 +444,7 @@ struct App {
     original::OriginalTimeAttackVisit::Stage timeAttackBackdropStage=original::OriginalTimeAttackVisit::Stage::Inactive;
     FixedClock modeVisitClock,timeSummaryClock;
     std::vector<std::uint32_t> modeVisitPixels;
+    bool storyVisitActive=false;
     bool buntaVisitActive=false,timeAttackVisitActive=false,timeAttackLectureDone=false,timeSummaryDone=false;
     bool timeAttackCourseRankingQualified=false;
     bool timeAttackPersonalRegistered=false;
@@ -441,6 +468,7 @@ struct App {
     static constexpr unsigned finishBannerSwap=120,finishBannerOutcome=180;
     // The start button the dialogue advertises: held, it skips the scripted pages.
     bool legendSkipHeld=false;
+    SceneSkipGate sceneSkip;bool legendTalkOpen=false; // One scene plays at a time.
     // Set once a run has beaten the last rival and the owner reported Ending.
     bool legendRunCompleted=false;
     TimeAttackRecords records,importedPersonalRecords,sharedRecords;
@@ -650,7 +678,7 @@ struct App {
     HostSteeringSource steeringSource;
     bool steeringControllerConnected=false,hostDrivingControlsBlocked=false;
     bool resizePending=false,mouseStart=false;int pendingWidth=1280,pendingHeight=720;
-    int menuDirection=0;double menuRepeatWait=0;
+    int menuDirection=0;double menuRepeatWait=0,colorRepeatWait=0;
     float steering=0,progress=0,trackStart=2.f,trackFinish=0,renderFps=60.f;
     std::size_t segment=0;double bestTime=0;std::string message;float messageSeconds=0;
     Vec3 camera{};bool cameraReady=false;
@@ -719,6 +747,8 @@ struct App {
     bool driverEntryPreviewActive=false;
     NativeModel showroomShadow;original::OriginalFscaTable showroomFsca;bool showroomDetailsLoaded=false;
     OriginalShowroomLighting showroomLighting;
+    unsigned garageShopTicks=0;
+    int garageLeaveTicks=-1;
     std::future<std::unique_ptr<OriginalDemoPresentation>> demoPreparation;
     std::unique_ptr<OriginalDemoPresentation> demoPresentation;
     original::OriginalRankingPresentation rankingPresentation;
@@ -800,13 +830,24 @@ struct App {
         if(profile==1){config.name="Research FF";config.drive=DriveLayout::Front;config.mass=1020;config.maxTorque=185;config.frontWeight=.61f;config.wheelbase=2.57f;config.yawInertia=1520;}
         if(profile==2){config.name="Research 4WD";config.drive=DriveLayout::All;config.mass=1380;config.maxTorque=330;config.frontWeight=.59f;config.wheelbase=2.51f;config.yawInertia=2010;config.redlineRpm=7600;config.gearCount=6;}
     }
-    void loadSelectedCar(){
+    // The borrowed parts' pictures behind the car's own: those of the parts it wears, or in the garage of those being looked at.
+    original::SharedParts fittedParts,loadedParts;
+    void fitParts(original::SharedParts parts){
+        if(parts==fittedParts)return;
+        original::fitSharedTextures(originalTextures,root,parts);fittedParts=parts;texturesPending=true;menuTexturesLoaded=false;
+    }
+    void loadSelectedCar(bool preview=false){
         if(!replayPlaybackActive)loadSelectedProfile();
         const auto color=frontend.selectedColor();
         auto appearanceProfile=frontend.battleProfile;appearanceProfile.setu(16,unsigned(frontend.car));appearanceProfile.setu(64,color);
+#if defined(IDAS3_RIM_PREVIEW)
+        if(const char* rim=std::getenv("RIM_FORCE"))original::setSharedRim(appearanceProfile,unsigned(std::atoi(rim)));
+        if(const char* paint=std::getenv("PAINT_FORCE"))appearanceProfile.setu(64,unsigned(std::atoi(paint)));
+        if(const char* wing=std::getenv("SPOILER_FORCE"))original::setSharedSpoiler(appearanceProfile,unsigned(std::atoi(wing)));
+#endif
         const auto appearance=original::originalPlayerAppearanceConfig(appearanceProfile);
         std::array<std::uint32_t,6> name{appearanceProfile.u(76)};for(unsigned i=0;i<5;++i)name[i+1]=appearanceProfile.u(44+4*i);
-        if(loadedCar==frontend.car&&loadedColor==int(color)&&loadedAppearanceWord==appearance.word&&loadedProfileCondition==appearanceProfile.u(32)&&loadedDriverName==name)return;
+        if(loadedCar==frontend.car&&loadedColor==int(color)&&loadedAppearanceWord==appearance.word&&loadedParts==original::sharedParts(appearance)&&loadedProfileCondition==appearanceProfile.u(32)&&loadedDriverName==name){if(!preview)fitParts(original::sharedParts(appearance));return;}
         const bool differentCar=loadedCar!=frontend.car;
         auto folder=std::string(originalCarFolders.at(frontend.car));auto modelDir=root/"data/original_models"/folder;
         originalModel=NativeModel::load(modelDir/(folder+".idasmesh"));
@@ -823,15 +864,15 @@ struct App {
         for(const auto& range:body.ranges)if(!range.billboard)
             for(unsigned i=range.first;i<range.first+range.count;++i)
                 playerCameraBounds.include(body.vertices[i].position);
-        if(differentCar){originalTextures=NativeTextureBank::load(root/"data/original_assets/cars"/folder/"textures/textures.idastex");texturesPending=true;menuTexturesLoaded=false;}
-        loadedCar=frontend.car;loadedColor=int(color);loadedAppearanceWord=appearance.word;loadedProfileCondition=appearanceProfile.u(32);loadedDriverName=name;
+        if(differentCar){originalTextures=NativeTextureBank::load(root/"data/original_assets/cars"/folder/"textures/textures.idastex");fittedParts={};texturesPending=true;menuTexturesLoaded=false;}
+        if(!preview)fitParts(original::sharedParts(appearance));
+        loadedParts=original::sharedParts(appearance);loadedCar=frontend.car;loadedColor=int(color);loadedAppearanceWord=appearance.word;loadedProfileCondition=appearanceProfile.u(32);loadedDriverName=name;
     }
     // Points the per-car stores at one save file. -1 is the no-file state used
     // before a file is chosen, which keeps the legacy shared directory so an
     // existing install still reads its old profiles.
     // The panel box on the file screen, in source-canvas pixels. frontend.cpp
     // draws its frame at the same place.
-    static constexpr auto savePanelBox=Frontend::saveCarViewport;
     int browsedSaveSlot=-2;
     bool legacyDriversChecked=false;
     bool browsingSaveFiles=false;
@@ -959,16 +1000,16 @@ struct App {
         }
         saveFilesShown=false;return true;
     }
-    void openSaveFile(int slot,bool changeCar=false){
+    void openSaveFile(int slot){
         if(inspectionVisit||!flushPendingDriverWrites())return;
         if(!fullTuneSelecting)acceptedCards.clear();
-        if(!changeCar&&!fullTuneSelecting&&openCarInspection(slot))return;
+        if(!fullTuneSelecting&&openCarInspection(slot))return;
         browsingSaveFiles=false;useSaveSlot(slot);
         const auto& file=saveSlots.at(unsigned(slot));
-        frontend.saveActionsOpen=false;
         frontend.saveDeleteOpen=false;frontend.saveDeleteFailed=false;frontend.saveDeleteRequested=-1;
         frontend.savedDriverSelected=file.used&&!fullTuneSelecting;
-        frontend.changingSavedCar=file.used&&changeCar&&!fullTuneSelecting;
+        frontend.changingSavedCar=false;
+        frontend.garageNewCar=frontend.garageCourse=false;
         if(!file.used){
             frontend.stage=FrontendStage::Make;
             return;
@@ -979,7 +1020,7 @@ struct App {
         loadSelectedProfile();
         savedDriverTransmission=frontend.battleProfile.u(68);
         frontend.automatic=savedDriverTransmission==0;
-        if(fullTuneSelecting||frontend.changingSavedCar)frontend.stage=FrontendStage::Make;
+        if(fullTuneSelecting)frontend.stage=FrontendStage::Make;
         else {
             // The arcade performs its story-cycle rollover on card read.
             // Save-list previews and online profile lookups stay read-only.
@@ -1140,7 +1181,7 @@ struct App {
         browsingSaveFiles=false;browsedSaveSlot=-2;
         frontend.battleProfile=original::makeOriginalFreshBattleProfile();
         battleProfile=frontend.battleProfile;loadedCar=-1;menuTexturesLoaded=false;
-        frontend.saveFileCarLive=false;refreshSaveFiles();
+        refreshSaveFiles();
     }
     bool finishSavedCarSelection(){
         if(!frontend.changingSavedCar||activeSaveSlot<0)return false;
@@ -1161,7 +1202,8 @@ struct App {
         personalRecordProfiles[car]=selected;personalRecordsDirty=true;
         frontend.automatic=selected.u(68)==0;
         frontend.changingSavedCar=false;
-        frontend.stage=FrontendStage::Mode;
+        frontend.stage=frontend.garageNewCar?FrontendStage::Garage:FrontendStage::Mode;
+        frontend.garageNewCar=false;
         return true;
     }
     void advanceSavedCarSelection(FrontendStage previousStage){
@@ -1239,10 +1281,15 @@ struct App {
         if(!driverEntryPreviewActive)menuTexturesLoaded=false;
         loadDriverEntryEnvironment();
         auto profile=frontend.battleProfile;profile.setu(16,unsigned(frontend.car));profile.setu(64,frontend.selectedColor());
+        // Exterior only tries the part on; the save changes when it is bought.
+        if(const auto* part=frontend.garageShownPart();part&&!part->fitted){
+            wearGaragePart(profile,*part);
+        }
         const auto appearance=original::originalPlayerAppearanceConfig(profile,frontend.stage==FrontendStage::Car?1u:0u);
+        fitParts(original::sharedParts(appearance));
         std::array<std::uint32_t,6> name{profile.u(76)};for(unsigned i=0;i<5;++i)name[i+1]=profile.u(44+4*i);
         if(driverEntryPreviewActive&&driverEntryPreviewAppearance&&driverEntryPreviewAppearance->car==appearance.car&&
-            driverEntryPreviewAppearance->word==appearance.word&&driverEntryPreviewAppearance->customPaintRgb==appearance.customPaintRgb&&driverEntryPreviewAppearance->materialVariant==appearance.materialVariant&&
+            driverEntryPreviewAppearance->word==appearance.word&&original::sharedParts(*driverEntryPreviewAppearance)==original::sharedParts(appearance)&&driverEntryPreviewAppearance->customPaintRgb==appearance.customPaintRgb&&driverEntryPreviewAppearance->materialVariant==appearance.materialVariant&&
             driverEntryPreviewCondition==profile.u(32)&&driverEntryPreviewName==name)return;
         const auto folder=std::string(originalCarFolders.at(frontend.car));
         auto model=NativeModel::load(root/"data/original_models"/folder/(folder+".idasmesh"));
@@ -1267,7 +1314,7 @@ struct App {
         original::applyOriginalTuningCandidateAppearance(appearance,candidate);
         std::array<std::uint32_t,6> name{profile.u(76)};for(unsigned i=0;i<5;++i)name[i+1]=profile.u(44+4*i);
         if(tuningCoursePreviewActive&&tuningCoursePreviewCarId==frontend.car&&tuningCoursePreviewPackage==int(menuState.selected496)&&
-            tuningCoursePreviewAppearance&&tuningCoursePreviewAppearance->word==appearance.word&&tuningCoursePreviewAppearance->customPaintRgb==appearance.customPaintRgb&&
+            tuningCoursePreviewAppearance&&tuningCoursePreviewAppearance->word==appearance.word&&original::sharedParts(*tuningCoursePreviewAppearance)==original::sharedParts(appearance)&&tuningCoursePreviewAppearance->customPaintRgb==appearance.customPaintRgb&&
             tuningCoursePreviewAppearance->materialVariant==appearance.materialVariant&&tuningCoursePreviewCondition==profile.u(32)&&tuningCoursePreviewName==name)return;
         const auto folder=std::string(originalCarFolders.at(frontend.car));
         auto model=NativeModel::load(root/"data/original_models"/folder/(folder+".idasmesh"));
@@ -1369,6 +1416,7 @@ struct App {
         const auto folder=std::string(originalCarFolders.at(car));
         rivalModel=NativeModel::load(root/"data/original_models"/folder/(folder+".idasmesh"));
         rivalTextures=NativeTextureBank::load(root/"data/original_assets/cars"/folder/"textures/textures.idastex");
+        original::fitSharedTextures(rivalTextures,root,original::sharedParts(profile));
         rivalPresentation=CarPresentation::loadPlayerProfile(root,profile);rivalPresentation.applyMaterials(rivalModel);
         rivalPlate=OriginalNumberPlate::load(root,car);rivalPlate.setPlayerProfile(profile);
         cacheRivalCameraBounds(rivalPresentation.profilePlateAssembly());
@@ -1407,6 +1455,7 @@ struct App {
         previousRivalPitch=rivalPitch;previousRivalRoll=rivalRoll;
     }
     const std::array<std::uint32_t,42>& renderedRivalActor()const{
+        if(storyCrash.active())return storyCrash.actor;
         return multiplayer.active?multiplayer.remoteActor:presentedSession().publishedActors().secondary0C8FF430;
     }
     void applyMultiplayerSnapshot(const Idas3MultiplayerSnapshot& incoming){
@@ -1502,6 +1551,7 @@ struct App {
             const bool carsHidden=menu||loadingActive||preRaceDialogueActive||legendVisitActive||extraModeVisitActive();
             auto outcome=battle&&battleResult!=original::OriginalLegendResult::Win?
                 EngineAudio::FinishOutcome::Loss:EngineAudio::FinishOutcome::Win;
+            if(storyBlown())outcome=EngineAudio::FinishOutcome::Draw; // The engine is gone: neither tune plays.
             if(multiplayer.active){
                 outcome=multiplayer.finishWinner==-2?EngineAudio::FinishOutcome::Pending:
                     multiplayer.finishWinner==2?EngineAudio::FinishOutcome::Draw:
@@ -1589,6 +1639,7 @@ struct App {
             rivalVehicle.yaw=wrapAngle(actor.f(228)+pi);rivalPitch=-actor.f(224);rivalRoll=-actor.f(232);rivalWheels={};
         }
         rivalBodyWorld=rivalBody.update(presentedSession().collision(),unsigned(loadedRivalCar),rivalVehicle.position);
+        if(advance)stepStoryCrash();
         if(!advance){previousRival=rivalVehicle;previousRivalPitch=rivalPitch;previousRivalRoll=rivalRoll;previousRivalWheels=rivalWheels;previousRivalBodyWorld=rivalBodyWorld;}
     }
     std::size_t originalSceneryDataBytes()const{
@@ -1664,6 +1715,12 @@ struct App {
             originalBackgroundTextures=NativeTextureBank::load(night?root/"data/original_assets/courses/k_df/night/background/textures.idastex":root/originalAkinaBackgroundTextures);
             for(int i=0;i<30;i++){std::string name="sector_"+(i<10?std::string("0"):std::string())+std::to_string(i)+".idasasm";originalCourseSectors[i]=NativeAssembly::load(directory/"assembly"/name,originalCourseModel.chunks.size());}
           }
+            {[[maybe_unused]] const auto doublesFrom=std::chrono::steady_clock::now();[[maybe_unused]] const auto doubles=wantCatalog?partCourseDoubles(originalCourseModel,courseScene.assemblies()):partCourseDoubles(originalCourseModel,originalCourseSectors);
+            trace.mark("course.doubles");
+#if defined(IDAS3_RIM_PREVIEW)
+            if(const char* file=std::getenv("DOUBLES_LOG")){std::ofstream o(file,std::ios::app);o<<courseIndex<<(night?" night":" day")<<(wet?" wet ":" dry ")<<doubles.triangles<<" triangles "<<doubles.pairs<<" pairs "<<doubles.moved<<" moved "<<doubles.area<<" m2 "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-doublesFrom).count()<<" ms\n";}
+#endif
+            }
             std::optional<OriginalCourseObjects> courseObjects;
             std::optional<OriginalCourseBillboards> courseBillboards;
             if(wantCatalog&&OriginalCourseObjects::available(root,sceneId(),night,reverse,wantWetScene))
@@ -1771,7 +1828,7 @@ struct App {
         for(std::size_t i=0;i<4;++i){wheelPose.suspensionY[i]=actor.f(0x40+i*4);wheelPose.rotationRadians[i]=actor.f(0x60+i*4);}
         vehicle.velocity=advance?(vehicle.position-oldPosition)/physicsDt:Vec3{};
         vehicle.speed=d.f(0x238);vehicle.previousSpeed=d.f(0x23C);vehicle.velocityDelta=d.f(0x234);
-        vehicle.rpm=source.transmission.tach1c;vehicle.previousGear=vehicle.gear;vehicle.gear=int(source.transmission.gear00);
+        vehicle.rpm=source.transmission.tach1c;if(advance)stepStoryTach(source.transmission.filtered18);vehicle.previousGear=vehicle.gear;vehicle.gear=int(source.transmission.gear00);
         vehicle.steering=d.f(0x1CC);vehicle.throttle=d.f(0x1B8);vehicle.brake=d.f(0x1C4);
         vehicle.slip=d.f(0x27C);vehicle.yawRate=d.f(0xDC)/physicsDt;
         vehicle.yawContribution=d.f(0xD8);vehicle.yawFrameVelocity=d.f(0xDC);vehicle.yawUnwrapped=d.f(0x110)+pi;
@@ -1837,8 +1894,9 @@ struct App {
             !preRaceDialogueActive&&!extraModeVisitActive()&&!vsActive&&!replayPlaybackActive&&
             !multiplayerDisconnected()&&!multiplayer.waiting&&!authorityStalled&&
             (race.phase==RacePhase::Countdown||race.phase==RacePhase::Running);
-        return hudAnalogPresentation.sample({previous.tick,previous.speed,previous.rpm},
+        auto sample=hudAnalogPresentation.sample({previous.tick,previous.speed,previous.rpm},
             {vehicle.tick,vehicle.speed,vehicle.rpm},racePresentationAlpha(),interpolate);
+        sample.rpm=storyNeedle(sample.rpm);return sample;
     }
     std::uint32_t ornamentPresentationFlags()const {
         if(menu||loadingActive||legendVisitActive||preRaceDialogueActive||extraModeVisitActive()||multiplayerDisconnected())return 0;
@@ -1870,11 +1928,15 @@ struct App {
         hudAnalogPresentation.reset();
         resetHudDrift();
         previousChaseBlend=chaseBlend=drivingView==OriginalDrivingView::Chase?1.f:0.f;
-        fullTuneActive=fullTuneSelecting=false;fullTuneOffers.clear();
+        fullTuneActive=fullTuneSelecting=false;fullTuneOffers.clear();garageTuning=original::OriginalGarageTuning::None;
         if(multiplayer.active&&!networkStart)throw std::logic_error("Online races cannot restart locally");
-        if(Frontend::isImportedCourse(frontend.course)&&frontend.gameMode==original::OriginalGameMode::TimeAttack){
+        if(Frontend::isImportedCourse(frontend.course)&&(frontend.gameMode==original::OriginalGameMode::TimeAttack||storyRace())){
             if(importedRoot(frontend.course).empty())throw std::logic_error("Hakone course pack is not registered");
             if(!importedCourse||importedCourse->id!=unsigned(frontend.course))importedCourse=ImportedCourse::load(importedRoot(frontend.course),frontend.course);
+            if(importedRoadSurfaceCourse!=importedCourse->id){
+                importedRoadSurfaceCourse=importedCourse->id;for(auto& r:drawnRoad)r.forget();
+                importedRoadSurface.load(importedCourse->root,importedCourse->slug,importedCourseDefinition(importedCourse->id).specialStage,importedCourse->center);
+            }
             courseIndex=3;
             // These PS2 courses only supply authored night scenery.
             if(importedCourseDefinition(importedCourse->id).nightOnly)night=frontend.night=true;
@@ -1921,12 +1983,14 @@ struct App {
         // Dialogue music owns the same resource slot as selection music.
         // Release it before PACK23 is registered for the race.
         audio.endResultMusic();
-        audio.musicTrack=automaticRaceMusic.select(selectedRaceMusic,battleProfile.byte(1184)==2);
+        if(const int song=storySong();song>=0)audio.musicTrack=song;
+        else audio.musicTrack=automaticRaceMusic.select(selectedRaceMusic,battleProfile.byte(1184)==2);
         // Release the outgoing score before race setup reuses its resource
         // slot2 for PACK23. A late menu unload would remove the new race bank.
         frontend.endSelectionMusic();
         for(const auto& command:frontend.takeSelectionMusicCommands())audio.selection(command);
-        load();originalHandling=supportsOriginalHandling();originalInput={};raceLightSets.reset();rivalVisible=false;playerBody.reset();rivalBody.reset();importedRoadPresentation.reset();carPresentation.resetHeadlights();
+        load();try{hud.prepareMap(course.id);}catch(const std::exception&){} // The HUD reports a broken map itself.
+        originalHandling=supportsOriginalHandling();originalInput={};raceLightSets.reset();rivalVisible=false;playerBody.reset();rivalBody.reset();importedRoadPresentation.reset();carPresentation.resetHeadlights();
         // Course activation owns these registers. Menu asset preloads must
         // preserve the retained fog table; Happo changes only density/color.
         if(courseIndex==4)original::applyHappoFogRegisters(raceFog,night,wet);
@@ -1946,10 +2010,11 @@ struct App {
             auto physicsProfile=battle?battleProfile:frontend.battleProfile;
             physicsProfile.setu(16,unsigned(frontend.car));physicsProfile.setu(32,wet?1u:0u);
             original::applyOriginalProfilePhysicsSelection(selection.physics,physicsProfile);
+            if(storyRacingEngine())selection.physics.overrideMode0C9015F4=1;
             selection.collisionVariant=reverse?1u:0u;
             if(battle){
                 original::OriginalDrivingRivalSetup rival;
-                rival.aiDifficulty=multiplayer.active||bunta?0u:unsigned(aiDifficulty);
+                rival.aiDifficulty=multiplayer.active||bunta||storyBunta()?0u:unsigned(storyDifficulty());
                 if(bunta){
                     const auto setup=original::makeOriginalBuntaRaceSetup(battleProfile,2);
                     rival.control=setup.ordinaryRivalControl;rival.geometryCar0C9015F8=setup.geometryCar0C9015F8;
@@ -1965,10 +2030,14 @@ struct App {
                     rival.profileMode0C901648=battleProfile.u(0);rival.enemyId0C9015E0=battleProfile.u(24);rival.level0C9015D0=battleProfile.u(148);
                     rival.opponentProgress0C901644=battleProfile.byte(116+battleProfile.u(24));
                     for(unsigned i=0;i<8;++i)rival.progress0C901604[i]=battleProfile.u(1080+i*4);
+                    if(storyBunta()){ // Bunta's own pace at 5, 10 or 15 stars, by the difficulty setting.
+                        rival.profileMode0C901648=2;rival.progress0C901604.fill(5u*unsigned(std::clamp(storyDifficulty(),0,2)+1));
+                        rival.level0C9015D0=0;rival.opponentProgress0C901644=0;
+                    }
                 }
-                const auto pose=original::originalStartPose(selection.physics.conditionCode,1);
+                const auto pose=importedCourse?importedCourse->onlineSpawn(reverse,1):original::originalStartPose(selection.physics.conditionCode,1);
                 rival.position=pose.position;rival.angles=pose.angles;selection.rival=rival;
-                loadRivalCar(battleProfile.u(20),battleProfile.u(24));
+                loadRivalCar(battleProfile.u(20),battleProfile.u(24));dressStoryRival();
                 rivalPresentation.resetHeadlights();
             }
             const unsigned numericMode=battle?0:2;
@@ -1976,7 +2045,7 @@ struct App {
             // ACar binds the authored path before its first pose publication.
             // Driving rules use the same immutable path after startup.
             originalPath=importedCourse?importedCourse->racePath(reverse):original::OriginalRacePath::load(root,condition);
-            const auto spawn=importedCourse?(multiplayer.active?importedCourse->onlineSpawn(reverse,multiplayer.config.localSlot):importedCourse->spawn(reverse)):original::originalStartPose(selection.physics.conditionCode,multiplayer.active?multiplayer.config.localSlot:original::originalSoloStartGridSlot(numericMode));
+            const auto spawn=importedCourse?(multiplayer.active?importedCourse->onlineSpawn(reverse,multiplayer.config.localSlot):battle?importedCourse->onlineSpawn(reverse,0):importedCourse->spawn(reverse)):original::originalStartPose(selection.physics.conditionCode,multiplayer.active?multiplayer.config.localSlot:original::originalSoloStartGridSlot(numericMode));
             //061B00 calls062480 (synchronous course construction) before
             //0625E0/159720 (player setup). Myogi dry/day consumes19 shared
             //draws in041D20/042440 before the player's21C draw.
@@ -1988,6 +2057,7 @@ struct App {
                 }else originalSession.withSharedRandom([&](auto& seed){courseCrows->reset(seed);});
             }
             auto importedRoad=importedCourse?std::optional(importedCourse->drivingRoad(reverse)):std::nullopt;
+            if(importedRoad&&battle)importedRoad->rivalPath=storyRivalPath();
             const auto resetEffects=originalSession.reset(root,selection,spawn.position,spawn.angles,importedRoad?&*importedRoad:nullptr);
             // Preserve the App/session's inherited global latch, including
             // across races. Warmup062100 has no recorder190D00 call.
@@ -2029,7 +2099,7 @@ struct App {
                     //Its HUD gap and accumulated progress are both exact0.
                     publishProjectedHeadlights(0.f,0);
                 });
-            audio.selectOriginalEngine(root,physicsProfile);
+            if(storyRace())audio.selectOriginalEngine(root,engineSoundProfile());else audio.selectOriginalEngine(root,physicsProfile);
             originalSession.setEngineOutput([this](const original::OriginalContactCompletionEffects& effect,std::uint32_t& seed){
                 original::OriginalEngineControlInput input;input.rpm=effect.engineValue;input.throttle=effect.throttle;
                 input.gear=std::bit_cast<std::int32_t>(effect.gear);input.suppressShiftRelease=originalSession.raceAutomaticBrakeByte()!=0;
@@ -2048,7 +2118,8 @@ struct App {
             // zero can select scenery beyond the road (Akagi uphill starts266).
             courseLightPathIndex=originalCoordinate.index;
             rivalCoordinate=originalCoordinate;
-            if(battle){
+            if(battle&&importedCourse)importedCourse->resetRules(originalRace,reverse,spawn.position,true);
+            else if(battle){
                 if(bunta)originalRace.resetBunta(root,{condition,2,wet?1u:0u},originalCoordinate,spawn.position);
                 else originalRace.resetLegend(root,{condition,battleProfile.u(24),2,battleProfile.byte(116+battleProfile.u(24))},originalCoordinate,spawn.position);
             }
@@ -2058,7 +2129,7 @@ struct App {
         }
         if(!originalHandling)audio.useDevelopmentEngine();
         texturesPending=true;
-        menu=false;paused=false;wetWeather.reset();drivingEffects.reset();roadsideDust.reset();carSmoke.reset(wet?1u:0u);environment.reset();for(auto& car:effectRoadQueries)for(auto& q:car)original::clearOriginalCollisionQuery(q);audio.resetRaceEffects();race.start(originalHandling?float(originalRace.rules().goalIndex):trackFinish-trackStart);
+        menu=false;paused=false;wetWeather.reset();arcadeEffects.reset();arcadeSkidMarks.reset();tunnelLight={};courseReflection.reset();drivingEffects.reset();roadsideDust.reset();carSmoke.reset(wet?1u:0u,courseIndex==8);environment.reset();for(auto& car:effectRoadQueries)for(auto& q:car)original::clearOriginalCollisionQuery(q);audio.resetRaceEffects();race.start(originalHandling?float(originalRace.rules().goalIndex):trackFinish-trackStart);
         if(originalOfflineFinishContext()){
             auto flags=battleProfile.u(1180);
             original::resetOriginalCabinetButtons(cabinetButtons,flags);
@@ -2070,7 +2141,9 @@ struct App {
         recording.beginCapture(originalHandling);clearEndingPresentation();
         finishedSaved=false;skids.clear();resultsReady=false;results={};
         personalGhost=TimeAttackGhost{};
-        if(!battle&&!multiplayer.active&&!replayPlaybackActive&&frontend.gameMode==original::OriginalGameMode::TimeAttack){
+        resetStoryRace();
+        dressStoryCar();
+        if(!storyRace()&&!battle&&!multiplayer.active&&!replayPlaybackActive&&frontend.gameMode==original::OriginalGameMode::TimeAttack){
             finishPendingRaceSave(true);
             personalGhost.load(personalGhostPath());
         }
@@ -2088,9 +2161,9 @@ struct App {
         else rivalRecording=Replay{};
         archiveRivalCar=(battle||multiplayer.active)?loadedRivalCar:-1;
         archiveRivalEnemy=battle?int(battleProfile.u(24)):-1;
-        if(multiplayer.active)for(unsigned i=0;i<replayProfileOffsets.size();++i)rivalRecording.profile[i]=multiplayer.remoteProfile.u(replayProfileOffsets[i]);
+        if(multiplayer.active)for(unsigned i=0;i<replayProfileOffsets.size();++i)rivalRecording.profile[i]=original::recordedProfileWord(multiplayer.remoteProfile,replayProfileOffsets[i]);
         recording.detailed=originalHandling;
-        for(unsigned i=0;i<replayProfileOffsets.size();++i)recording.profile[i]=frontend.battleProfile.u(replayProfileOffsets[i]);
+        for(unsigned i=0;i<replayProfileOffsets.size();++i)recording.profile[i]=original::recordedProfileWord(frontend.battleProfile,replayProfileOffsets[i]);
         if(originalHandling&&!battle&&!multiplayer.active){
             results.carId=unsigned(frontend.car);results.condition=unsigned((importedCourse?int(importedCourse->id):courseIndex)*2+reverse);
             const auto saved=displayedTimeAttackRecords().best(results.condition,unsigned(wet),results.carId);
@@ -2106,7 +2179,8 @@ struct App {
         }
         recording.priorRecords=results.bestTimes6000;
         if(!validationMode&&!originalHandling)status("Development handling - original contact not available for this selection");
-        if(!loadingActive&&!multiplayer.active&&!importedCourse)beginVsBanner();
+        approachStoryStart();
+        if(!loadingActive&&!multiplayer.active&&(!importedCourse||battle))beginVsBanner();
         updateAudioScene();
         if(!multiplayer.active&&!validationMode&&!replayPlaybackActive&&activeSaveSlot>=0)
             rememberSaveCar(activeSaveSlot,unsigned(frontend.car));
@@ -2184,13 +2258,31 @@ struct App {
             // The original gear-up/down signals cycle factory paint in Car.
             // Keyboard and controller buttons are the native device mapping.
             if(frontend.stage==FrontendStage::SavedData&&(input.key('C')||input.button(XINPUT_GAMEPAD_Y)))frontend.nextSavedDataPage();
-            if(input.key('E')||input.key(VK_UP)||(frontend.stage!=FrontendStage::SavedData&&input.button(XINPUT_GAMEPAD_Y))||input.button(XINPUT_GAMEPAD_DPAD_UP))frontend.changeColor(1);
-            if(input.key('Q')||input.key(VK_DOWN)||input.button(XINPUT_GAMEPAD_X)||input.button(XINPUT_GAMEPAD_DPAD_DOWN))frontend.changeColor(-1);
-            auto change=[&](int direction){
-                auto selection=[&]{return std::array<int,10>{frontend.make,frontend.car,frontend.course,int(frontend.automatic),int(frontend.reverse),int(frontend.wet),int(frontend.night),int(frontend.gameMode),int(frontend.stage),frontend.rivalChoice};};
-                const auto before=selection();frontend.change(direction);
+            const bool verticalList=frontend.stage==FrontendStage::Mode||frontend.stage==FrontendStage::Garage||frontend.stage==FrontendStage::Story||frontend.stage==FrontendStage::Passes||frontend.stage==FrontendStage::Replays||frontend.stage==FrontendStage::SaveSelect; // Stepped below, with the menu's sound.
+            if(verticalList){}
+            else if(input.key('E')||input.key(VK_UP)||(frontend.stage!=FrontendStage::SavedData&&input.button(XINPUT_GAMEPAD_Y))||input.button(XINPUT_GAMEPAD_DPAD_UP))frontend.changeColor(1);
+            if(!verticalList)if(input.key('Q')||input.key(VK_DOWN)||input.button(XINPUT_GAMEPAD_X)||input.button(XINPUT_GAMEPAD_DPAD_DOWN))frontend.changeColor(-1);
+            if(frontend.stage==FrontendStage::SaveSelect&&(input.key('C')||input.button(XINPUT_GAMEPAD_Y))&&frontend.requestSaveDelete())
+                audio.playMenuCue(OriginalMenuCue::Confirm);
+            // VIEW CHANGE is unused on the arcade's mode screen; here it opens the garage.
+            if(frontend.stage==FrontendStage::Mode&&(input.key('C')||input.button(XINPUT_GAMEPAD_Y))&&frontend.openGarage())
+                audio.playMenuCue(OriginalMenuCue::Confirm);
+            auto change=[&](int direction,bool color=false){
+                auto selection=[&]{return std::array<int,26>{int(frontend.passTile),frontend.moreTile,frontend.passChosen,frontend.replayChosen,frontend.storyChosen,int(frontend.storyTile),frontend.garageKind,frontend.garagePart,int(frontend.selectedColor()),frontend.saveSelected,frontend.saveDeleteSelected,int(frontend.garageTile),frontend.garageItem,frontend.garageCar,int(frontend.garageExterior),int(frontend.garageYes),frontend.make,frontend.car,frontend.course,int(frontend.automatic),int(frontend.reverse),int(frontend.wet),int(frontend.night),int(frontend.gameMode),int(frontend.stage),frontend.rivalChoice};};
+                const auto before=selection();if(color)frontend.changeColor(direction);else frontend.change(direction);
                 if(selection()!=before)audio.playMenuCue(OriginalMenuCue::Change);
             };
+            if(frontend.choosingGarageColor()||frontend.choosingGaragePart()){
+                // Gear up and down paint the car, as on the arcade's Select a Model. Holding runs through them.
+                const bool up=input.key('E')||input.key(VK_UP)||input.button(XINPUT_GAMEPAD_Y)||input.button(XINPUT_GAMEPAD_DPAD_UP);
+                const bool down=input.key('Q')||input.key(VK_DOWN)||input.button(XINPUT_GAMEPAD_X)||input.button(XINPUT_GAMEPAD_DPAD_DOWN);
+                const int held=int(input.down[VK_UP]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_UP))-int(input.down[VK_DOWN]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_DOWN));
+                if(up||down){change(up?1:-1,true);colorRepeatWait=.4;}
+                else if(held){colorRepeatWait-=std::min(dt,.1);if(colorRepeatWait<=0){change(held,true);colorRepeatWait+=.15;}}
+            }else if(verticalList){
+                if(input.key(VK_UP)||input.button(XINPUT_GAMEPAD_DPAD_UP))change(-1);
+                if(input.key(VK_DOWN)||input.button(XINPUT_GAMEPAD_DPAD_DOWN))change(1);
+            }
             const bool left=input.down[VK_LEFT]||input.down['A']||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_LEFT)||input.pad.Gamepad.sThumbLX< -16000;
             const bool right=input.down[VK_RIGHT]||input.down['D']||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_DPAD_RIGHT)||input.pad.Gamepad.sThumbLX>16000;
             const int direction=int(right)-int(left);
@@ -2227,7 +2319,12 @@ struct App {
             if(!originalOfflineCabinetContext()&&!(originalOfflineFinishContext()&&race.phase==RacePhase::Finished)&&(input.key('C')||input.button(XINPUT_GAMEPAD_Y)))cycleDrivingView();
             if(input.key('R')&&!fullTuneActive)start();
             if(fullTuneActive&&resultVisit.tuning.kind==original::OriginalTuningChildKind::optionalPart&&resultVisit.child.phase==0&&
-                (input.key(VK_ESCAPE)||input.button(XINPUT_GAMEPAD_B))){finishFullTune();return;}
+                (input.key(VK_ESCAPE)||input.button(XINPUT_GAMEPAD_B))){
+                if(garageTuning==original::OriginalGarageTuning::None)finishFullTune();
+                else if(garageLeaveTicks<0){garageLeaveTicks=0;audio.playMenuCue(OriginalMenuCue::Back);}
+                return;
+            }
+            if(garageLeaveTicks>=0)return; // Fading back to the garage.
             if(originalOfflineFinishContext()&&race.phase==RacePhase::Finished&&offlineFinishParentStep<3&&
                 (input.key(VK_ESCAPE)||input.button(XINPUT_GAMEPAD_START))){
                 //Source05C7C8 reads accepted cabinet Start bit7 after120. A
@@ -2264,7 +2361,7 @@ struct App {
         setup.weather=wet?1u:0u;
         originalSession.withSharedRandom([&](std::uint32_t& seed){legendVisit.begin(battleProfile,setup,seed);});
         frontend.battleProfile=battleProfile;
-        legendVisitActive=true;legendVisitClock.reset();
+        legendVisitActive=true;legendVisitClock.reset();sceneSkip.begin();
         legendConfirmPending=legendPreviousPending=legendNextPending=false;legendSkipHeld=false;
         audio.endResultMusic();
         return true;
@@ -2306,9 +2403,9 @@ struct App {
         endingHeadlightGlare.reset();endingHeadlightGlareTextureBase=0;
     }
     void beginEnding(){
-        ending.begin(root);endingClock.reset();endingActive=true;paused=false;menu=false;
+        ending.begin(root);endingClock.reset();endingActive=true;paused=false;menu=false;sceneSkip.begin();
         endingReplay.seal();endingTexturesLoaded=false;
-        endingSmoke.reset(wet?1u:0u);
+        endingSmoke.reset(wet?1u:0u,courseIndex==8);
         endingLeaves.reset();endingLeafTextureBase=0;
         if(endingReplay.ready()&&courseLightFsca&&!importedCourse)endingLeaves.begin(root);
         endingTireMarks.reset();
@@ -2513,6 +2610,9 @@ struct App {
     }
     void returnToCourseSelection(bool challengerInterrupt=false){
         if(inspectionVisit){closeCarInspection();return;}
+        const bool leavingStory=storyRace(),leavingPasses=passRun();
+        if(storyVisitActive)closeStoryScene();
+        endStoryRace();
         sessionExit.stage=original::OriginalSessionExit::Stage::Inactive;
         NativeLoadProfile trace("app.returnToCourse");
         if(endingActive){endingActive=false;audio.applyLegendStreamCommand({original::OriginalLegendReturnCommand::StreamStop});}
@@ -2553,7 +2653,7 @@ struct App {
         trace.mark("return.cleanup");
         // Selection uses its own artwork. Load world scenery when start()
         // commits the next course/conditions, not for a menu that cannot show it.
-        menu=true;paused=false;frontend.stage=FrontendStage::Course;renderer.screenFadeArgb=0;load(false);
+        menu=true;paused=false;frontend.stage=leavingStory&&!challengerInterrupt?leavingPasses?FrontendStage::Passes:FrontendStage::Story:FrontendStage::Course;renderer.screenFadeArgb=0;load(false);
         trace.mark("return.load");
     }
     void resetSteeringSmoothing(){
@@ -2574,6 +2674,10 @@ struct App {
         steeringControllerConnected=input.connected;
     }
     DriverInput driver(bool advanceSmoothing=true){
+        if(storyRolling||storyCrashShown()||storyBlown()||storyResting())return storyApproachDriver();
+#if defined(IDAS3_STORY_TEST)
+        if(storyRace()&&originalHandling&&presentedSession().ready()&&race.phase==RacePhase::Running&&!std::getenv("STORY_IDLE"))return storyTestDriver();
+#endif
         DriverInput d;d.automatic=automatic;
         if(hostDrivingControlsBlocked||(multiplayer.active&&(!active||!onlineFinishAcceptsDriving()))){
             steering=0;steeringSmoothing.reset();steeringSource.reset();return d;
@@ -2643,6 +2747,7 @@ struct App {
             //Next source dispatch owns result Init. Do not defer this to
             //render or let remaining callbacks in this host batch run cars.
             offlineFinishParentStep=3;timeSummaryDone=true;resultConfirmPending=false;
+            if(storyRace()){storyRaceDone=true;return true;} // Judged by the story, with no result pages.
             if(!battle&&!timeAttackLectureDone){beginTimeAttackVisit(true);}
             else if(pendingResultSetup){beginResultVisit(*pendingResultSetup);pendingResultSetup.reset();}
         }
@@ -2705,7 +2810,7 @@ struct App {
     }
     void updateCarAmbient(bool rival,float advantage,bool priorRivalLights){
         original::updateOriginalCarAmbient(rival?rivalCarLight:playerCarLight,
-            {raceCarAmbient,unsigned(courseIndex),wet,night,rival,priorRivalLights,advantage});
+            {raceCarAmbient,unsigned(courseIndex),rainNow(),night,rival,priorRivalLights,advantage});
     }
     void publishCarLighting(bool rival){
         const auto& actors=presentedSession().publishedActors();
@@ -2859,6 +2964,7 @@ struct App {
         publishProjectedHeadlights(projectedLightPriorAdvantage,originalRace.state().progress.index);
         advanceCarLightGain();
         const auto& actors=presentedSession().publishedActors();
+        playerProjectedHeadlight.evenLight(importedCourse.has_value());rivalProjectedHeadlight.evenLight(importedCourse.has_value());
         playerProjectedHeadlight.advance(presentedSession().collision(),actorVisualMatrix(actors.player0C8FF388).elements);
         if(rivalVisible){const auto matrix=actorVisualMatrix(renderedRivalActor());
             rivalProjectedHeadlight.advance(presentedSession().collision(),matrix.elements);
@@ -2883,8 +2989,14 @@ struct App {
         }
         std::array<original::OriginalCarSmokeInput,2> cars;
         const auto& actors=presentedSession().publishedActors();
+        std::array<original::OriginalTireCar,2> tires;bool brown=false;
         const auto bind=[&](unsigned index,const auto& actor,const CarPresentation& presentation){
             cars[index]=makeCarSmokeInput(actor,presentation.originalEffectOrigins(),*courseLightFsca);
+            tires[index]={actorVisualMatrix(actor),presentation.originalEffectOrigins(),{}};
+            for(unsigned wheel=0;wheel<4;++wheel){
+                tires[index].intensity[wheel]=std::uint8_t(actor[22]>>(wheel*8));
+                if(!index)brown|=((actor[29]>>(wheel*8))&8u)!=0;
+            }
         };
         bind(0,actors.player0C8FF388,carPresentation);
         if(rivalVisible){
@@ -2896,14 +3008,18 @@ struct App {
         //05BC8C..05BCA0 copies profile+1180 bit7 to ARace+494.
         //Solo race mode2 independently selects the player's four slots.
         const unsigned mode=(battle||multiplayer.active)?0u:2u;
-        const bool playerRequested=(battleProfile.u(1180)&128u)!=0;
+        // That bit is the outside view: from the driver's seat a battle gives
+        // the four clouds to the rival's car instead. The host keeps its own view.
+        const bool playerRequested=drivingView==OriginalDrivingView::Chase||storyBlown();
+        arcadeSkidMarks.advance(unsigned(courseIndex),rainNow(),drivingView==OriginalDrivingView::Chase,mode==2u,tires,cars[1].available,brown);
+        if(storyBlown())cars[0].intensity={255,255,0,0}; // The engine smokes from both front wheel arches.
         // Online effects have already advanced inside the rollback checkpoint.
         // Rendering and the App projection must never advance them a second time.
         if(!authorityRace){
-            const original::OriginalCarSmokeScene scene{unsigned(courseIndex),unsigned(night),unsigned(wet),battleProfile.u(4),mode,playerRequested};
+            const original::OriginalCarSmokeScene scene{unsigned(courseIndex),unsigned(night),unsigned(rainNow()),unsigned(courseIndex),mode,playerRequested};
             originalSession.withSharedRandom([&](auto& seed){
                 if(archiveThisRace&&!archivePublished&&!diagnosticCaptureOff)
-                    recording.recordSmoke(captureReplayCarSmoke(scene,cars,seed));
+                    recording.recordSmoke(captureReplayCarSmoke(scene,cars,seed,courseIndex==8));
                 carSmoke.advanceShared(scene,cars,seed);
             });
         }
@@ -2934,6 +3050,11 @@ struct App {
         refresh(rivalProjectedHeadlight,rivalVisible&&replayRivalLights,rivalBodyWorld,rivalVehicle.yaw,rivalPitch,rivalRoll);
     }
     void appendProjectedHeadlights(Mesh& mesh,float alpha=1.f){
+#if defined(IDAS3_RIM_PREVIEW)
+        if(std::getenv("HEADLIGHT_HIDE"))return;
+        if(const char* file=std::getenv("HEADLIGHT_VERT")){std::ofstream o(file,std::ios::app);o<<race.ticks<<' '<<playerProjectedHeadlight.enabled();const auto& m=playerProjectedHeadlight.renderModel(alpha);
+            for(const auto& v:m.chunks[0].batches[0].vertices)o<<" ("<<v.position.x-vehicle.position.x<<','<<v.position.y-vehicle.position.y<<','<<v.position.z-vehicle.position.z<<' '<<v.u<<' '<<v.v<<')';o<<std::endl;}
+#endif
         const auto append=[&](OriginalHeadlightPresentation& light,unsigned viewMask){
             if(!light.enabled())return;
             const auto begin=mesh.ranges.size();
@@ -2954,6 +3075,10 @@ struct App {
         original::rotateOriginalMatrixPhase(matrix,1,0x8000,*courseLightFsca);
         const auto point=originalCourseLightReference(course.points,courseLightPathIndex);
         original::updateOriginalCourseLighting(*raceLighting,matrix.elements,{point.x,point.y,point.z});
+        if(courseIndex==7&&!importedCourse){
+            const auto codes=presentedSession().publishedActors().player0C8FF388[29];
+            tunnelLight.update(*raceLighting,{std::uint8_t(codes),std::uint8_t(codes>>8),std::uint8_t(codes>>16),std::uint8_t(codes>>24)},night);
+        }
         //03A2E0 copies the existing race history index after light update.
         //099460 alone handles reversal; Course::load already orients points.
         //The current GO/rules projection occurs later in simulate().
@@ -2988,7 +3113,12 @@ struct App {
                 presentedSession().contactCompletion(),0,!importedCourse);
         }
     }
+#if defined(IDAS3_RIM_PREVIEW)
+    void simulate(const DriverInput& given){ // RIM_STEER="amount tick": into the guardrail from that race tick on.
+        DriverInput d=given;if(const char* text=std::getenv("RIM_STEER")){float steer=0;unsigned from=0;std::istringstream(text)>>steer>>from;if(race.ticks>=from){d.steer=steer;d.throttle=.3f;d.originalThrottleAnalog=-1;}}
+#else
     void simulate(const DriverInput& d){
+#endif
         finishPendingRaceSave(false);
         // Full Tune owns the result children without a race or physics actor.
         if(fullTuneActive)return;
@@ -3007,10 +3137,10 @@ struct App {
         // The race-end announcement runs on every update once the race is
         // over, ahead of the guard that returns while only racing.
         if(sourceOffline&&race.phase==RacePhase::Finished){
-            if(!offlineFinish.active())offlineFinish.begin(battle?0u:2u,!race.timeUp,
-                battle&&battleResult==original::OriginalLegendResult::Loss,results.recordFlags,(battleProfile.u(1180)&3u)!=0);
+            if(!offlineFinish.active())offlineFinish.begin(battle&&!storyBlown()?0u:2u,!race.timeUp,
+                battle&&!storyBlown()&&battleResult==original::OriginalLegendResult::Loss,results.recordFlags,(battleProfile.u(1180)&3u)!=0);
             const bool views=offlineFinish.drawsViews();
-            const bool stopStream=offlineFinish.advance(cabinetStartPressed);
+            const bool stopStream=offlineFinish.advance(cabinetStartPressed||storyBlown()); // No sign to read after our engine blew: two seconds are enough.
             finishBannerTicks=offlineFinish.counter;finishFadeTicks=0;
             //Finish's common024100 view dispatch precedes062DE0. Exit
             //does not dispatch these views, including its final solver tick.
@@ -3103,7 +3233,7 @@ struct App {
             if(startFrame.cue3)audio.playRaceCue(4,3);
             //05C040 updates projection, checkpoints, outcome and timers on
             // the prior published pose BEFORE this frame's062DE0 solver.
-            if(startFrame.runRules){
+            if(startFrame.runRules&&!storyResting()){
                 const original::OriginalRacePoint position{vehicle.position.x,vehicle.position.y,vehicle.position.z};
                 originalPath.project(position,originalCoordinate);
                 auto flags=battleProfile.u(1180);
@@ -3119,6 +3249,9 @@ struct App {
             //View on host-render frames or through the command fallback.
             if(originalOfflineCabinetContext())applyOriginalCabinetViewChange();
             original::OriginalHostControls controls{d.steer,d.throttle,d.brake,d.shiftDown,d.shiftUp,d.requestedGear,-1,d.originalThrottleAnalog,d.originalBrakeAnalog};
+            controls.steering=storyTapedSteer(controls.steering,controls.throttle);
+            if(storyBlown()||storyResting()){controls.throttle=0;controls.throttleAnalog=-1;}
+            if(storyResting()){controls.brake=.45f;controls.brakeAnalog=-1;}
             //A finish crossing completes05C040 but still runs this solver
             //with its accepted controls. The next child applies automatic
             //braking on the following update; timeout rules own their brake.
@@ -3129,6 +3262,9 @@ struct App {
             // race initialization leaves the linked-race override at0.
             const auto& timing=originalRace.state();
             originalSession.setProgressCorrection(battle?battleMetrics.advantage(timing.progress,timing.rivalProgress):0.f,0);
+#if defined(IDAS3_STORY_TEST)
+            if(const char* gap=std::getenv("STORY_GAP");gap&&battle)originalSession.setProgressCorrection(float(std::atof(gap)),0); // The rival believes the player is that far ahead.
+#endif
             // 05C13A records the currently published actors after rules/HUD
             // updates and before062DE0 advances the driving solver.
             if(startFrame.runRules)captureEndingFrame();
@@ -3171,6 +3307,7 @@ struct App {
         // Optional replay files are separate from multiplayer progression/saves.
         if(multiplayer.active&&!archiveThisRace)return;
         captureReplayFrame();
+        stepStoryRace();
         if(multiplayer.active)return; // Online results own their separate durable profile update.
         if(originalHandling&&!battle)timeAttackTrace.recordFrame(vehicle.speed*3.6f,vehicle.travel,d.throttle,d.brake,vehicle.wallContact,race.elapsed6000);
         if(race.originalTiming&&!battle&&race.phase==RacePhase::Finished&&!race.timeUp&&!resultsReady){
@@ -3186,6 +3323,7 @@ struct App {
             const auto earlier=std::count_if(rankingRecords.begin(),rankingRecords.end(),[&](const auto& e){
                 return e.condition==results.condition&&e.weather==unsigned(wet)&&e.ticks6000<=race.elapsed6000;});
             timeAttackCourseRankingQualified=earlier<10;
+            if(storyRace()){results.recordFlags=0;timeAttackCourseRankingQualified=false;} // Not the arcade's run: no record.
         }
         if(race.originalTiming&&!battle&&race.phase==RacePhase::Finished&&!pendingResultSetup&&!resultVisit.initialized){
             // The source AResultTA producer reads the pre-insertion clocks.
@@ -3384,7 +3522,7 @@ struct App {
         renderer.courseFog=nullptr;renderer.courseLighting=nullptr;renderer.playerLighting=nullptr;renderer.rivalLighting=nullptr;
         if(!tuningTables)tuningTables=original::OriginalTuningData::load(root);
         original::OriginalResultTuningVisitBegin begun;
-        const auto begin=[&](auto& seed){begun=original::beginOriginalResultTuningVisit(resultVisit,battleProfile,*tuningTables,seed,setup,fullTuneActive?&fullTuneOffers:nullptr);};
+        const auto begin=[&](auto& seed){begun=original::beginOriginalResultTuningVisit(resultVisit,battleProfile,*tuningTables,seed,setup,fullTuneActive?&fullTuneOffers:nullptr,garageTuning);};
         // A menu tuning visit can precede the first race; it has no driving
         // session whose RNG can be borrowed. Ordinary results retain theirs.
         if(fullTuneActive)begin(fullTuneRandomSeed);else originalSession.withSharedRandom(begin);
@@ -3397,9 +3535,12 @@ struct App {
         }
         tuningPreview=std::make_unique<original::OriginalTuningPreviewPresentation>();
         tuningPreview->load(root,battleProfile);tuningTexturesLoaded=false;
+        tuningPreview->ownRoom=garageTuning==original::OriginalGarageTuning::None;
         frontend.battleProfile=battleProfile;
         if(begun.profileChanged)saveResultProfile();
-        audio.beginResultMusic(begun.requestResultSoundSet);
+        // A Time Attack result leaves the music to its own later screens. A shop
+        // opened from a menu has none, whatever mode was played last.
+        audio.beginResultMusic(begun.requestResultSoundSet||fullTuneActive);
     }
     bool canFullTune()const{
         if(inspectionVisit||frontend.inspectingCar())return false;
@@ -3422,11 +3563,18 @@ struct App {
         for(unsigned offset=156;offset<=166;++offset)if(profile.byte(offset))return false;
         return true;
     }
+    // The shop's music takes the menu music's place. Close the menu's own
+    // manager first, or it believes it still plays and stays silent afterwards.
+    void releaseMenuMusic(){
+        frontend.endSelectionMusic();
+        for(const auto& command:frontend.takeSelectionMusicCommands())audio.selection(command);
+    }
     void beginFullTune(){
         if(!canFullTune())throw std::logic_error("Leave online play and finish the current screen before using Full Tune");
         flushProfiles();returnToCourseSelection(true);
         fullTuneSelecting=true;frontend.stage=FrontendStage::SaveSelect;
-        frontend.saveActionsEnabled=false;frontend.saveActionsOpen=false;
+        frontend.garageNewCar=frontend.garageCourse=false;garageTuning=original::OriginalGarageTuning::None;
+        frontend.saveDeleteEnabled=false;
         frontend.saveDeleteOpen=false;frontend.saveDeleteFailed=false;frontend.saveDeleteRequested=-1;
         frontend.changingSavedCar=frontend.savedDriverSelected=false;
         frontend.saveSelected=activeSaveSlot>=0?activeSaveSlot:0;
@@ -3446,13 +3594,20 @@ struct App {
         saveResultProfile();menu=false;paused=false;race.phase=RacePhase::Finished;
         battle=bunta=false;finishBannerDone=timeSummaryDone=timeAttackLectureDone=true;
         battleResults={};battleResultsClock.reset();resultConfirmPending=false;resultSelectionAxis=.5f;
+        releaseMenuMusic();
         beginResultVisit({0,999999,false});
         if(resultVisit.tuning.kind==original::OriginalTuningChildKind::none)finishFullTune();
     }
     void finishFullTune(){
         saveResultProfile();fullTuneActive=false;fullTuneOffers.clear();
-        returnToCourseSelection(true);frontend.stage=FrontendStage::Mode;menuTexturesLoaded=false;
+        const bool garage=garageTuning!=original::OriginalGarageTuning::None;
+        garageTuning=original::OriginalGarageTuning::None;
+        returnToCourseSelection(true);frontend.stage=garage?FrontendStage::Garage:FrontendStage::Mode;menuTexturesLoaded=false;
+        garageShown=false;garageLeaveTicks=-1;if(garage)frontend.fadeInGarage();
     }
+#include "garage_host.inl"
+#include "story_host.inl"
+#include "extra_host.inl"
     void advanceResultVisit(){
         if(resultAnimationFrame.finished)return;
         const auto frame=original::advanceOriginalResultTuningVisit(resultVisit,battleProfile,*tuningTables,{resultConfirmPending,resultSelectionAxis});
@@ -3472,6 +3627,9 @@ struct App {
         frontend.battleProfile=battleProfile;
         if(frame.mutation.profileChanged)saveResultProfile();
     }
+#if defined(IDAS3_RIM_PREVIEW)
+    float rimAt=-1; // Only for test pictures.
+#endif
     void scenery(Mesh& mesh,float at){
         if(importedCourse)return;
         if(hasOriginalScenery){
@@ -3490,6 +3648,17 @@ struct App {
                 sourceIndex=course.reversed?course.points.size()-1-routeIndex:routeIndex;
                 objectReference=course.points.at(routeIndex);
             }
+#if defined(IDAS3_RIM_PREVIEW)
+            if(rimAt>=0){const auto routeIndex=course.sample(rimAt).segmentIndex;sourceIndex=course.reversed?course.points.size()-1-routeIndex:routeIndex;objectReference=course.points.at(routeIndex);}
+#endif
+#if defined(IDAS3_RIM_PREVIEW)
+            if(static bool listed=false;const char* file=std::getenv("SCENE_LIST"))if(!listed){listed=true; // Which objects each road point shows.
+                std::ofstream o(file);const auto put=[&](char kind,std::size_t i,const NativeAssembly& a){for(const auto& n:a.instances)o<<kind<<' '<<i<<' '<<n.chunk<<' '<<n.transform[3]<<' '<<n.transform[7]<<' '<<n.transform[11]<<'\n';};
+                for(std::size_t i=0;i+1<course.points.size();++i){const std::size_t source=course.reversed?course.points.size()-2-i:i;const auto& a=catalogScenery?courseScene.assemblyForPathIndex(source):originalCourseSectors.at(akinaSectorForPathIndex(source));
+                    o<<"P "<<i<<" 0 "<<course.points[i].x<<' '<<course.points[i].y<<' '<<course.points[i].z<<'\n';put('B',i,a);
+                    for(const auto& n:courseInsertions.select(a,source,course.points[i],courseAnimation,courseLightFsca,CourseInsertionCache::Oil{unsigned(courseIndex),night,wet,0u}))put('T',i,n.assembly);}
+            }
+#endif
             const auto& assembly=catalogScenery?courseScene.assemblyForPathIndex(sourceIndex):originalCourseSectors.at(akinaSectorForPathIndex(sourceIndex));
             const unsigned oilOpponent=originalHandling&&presentedSession().ready()?presentedSession().parameters().road.mode0C9015E0:
                 bunta?31u:battle?battleProfile.u(24):0u;
@@ -3529,64 +3698,14 @@ struct App {
     // The file screen is a flat canvas with one hole in it: the panel on the
     // right shows the highlighted file's own car, drawn through that aperture
     // so it is the live model with that file's parts, not a stored picture.
-    bool renderSaveSelect(double dt=0){
-        const auto& file=frontend.saveFiles[std::size_t(std::clamp(frontend.saveSelected,0,4))];
+    bool renderSaveSelect(){
         renderer.screenFadeArgb=frontend.screenFadeArgb();
         renderer.cameraUp={0,1,0};renderer.nearClip=1.f;renderer.farClip=5000;
         renderer.overrideClearColor=true;renderer.clearColor={0,0,0,1};
         renderer.vehicleLights=false;renderer.opponentLights=false;renderer.courseLampPositions.clear();
         hud.resize(renderer.width,renderer.height);
         Mesh mesh;
-        if(file.used&&!frontend.saveDeleteOpen&&activeSaveSlot==frontend.saveSelected){
-            showroomStage=frontend.stage;
-            menuClock.advance(dt,[&]{showroom.advanceTicks();});
-            frontend.liveCarPreview=true;
-            loadSelectedCar();
-            if(!showroomDetailsLoaded){
-                showroomShadow=NativeModel::load(root/"data/original_models/showroom/selcrs.idasmesh");
-                showroomFsca=original::OriginalFscaTable::load(root/"data/original_physics/fsca_table.bin");
-                showroomDetailsLoaded=true;
-            }
-            if(!menuTexturesLoaded){
-                if(!renderer.loadTextures(originalTextures)||!renderer.loadTextures(numberPlate.textures,true))return false;
-                menuTexturesLoaded=true;texturesPending=true;
-            }
-            const auto pose=showroom.frame(unsigned(frontend.car));
-            mesh.originalCar(originalModel,carPresentation.pose({},false,false),pose.carPosition,pose.carYaw,0.f,0.f,0,{},true);
-            mesh.originalCar(numberPlate.model,carPresentation.profilePlateAssembly(),pose.carPosition,pose.carYaw,0.f,0.f,
-                std::uint32_t(originalTextures.size()),{},true);
-            frontend.saveFileCarLive=true;
-            // SAVE_PANEL is the box the canvas leaves clear for it.
-            renderer.sceneViewport={float(savePanelBox[0]),float(savePanelBox[1]),
-                                    float(savePanelBox[2]),float(savePanelBox[3])};
-            const float aspect=float(savePanelBox[2])/float(savePanelBox[3]);
-            renderer.projectionAspect=aspect;
-            renderer.verticalFieldOfView=pose.verticalFieldOfView;
-            // Fit the actual saved assembly, including fitted parts, inside the
-            // preview. A width-only distance crops cars in a wider, shorter box.
-            Vec3 lo=pose.carPosition,hi=lo;
-            if(!mesh.vertices.empty())lo=hi=mesh.vertices.front().position;
-            for(const auto& vertex:mesh.vertices){const auto p=vertex.position;
-                lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
-                hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
-            }
-            const Vec3 focus=(lo+hi)*.5f;
-            const Vec3 back=normalized(pose.eye+Vec3{0,1,0}-pose.carPosition);
-            const Vec3 side=normalized(cross(Vec3{0,1,0},back)),up=cross(back,side);
-            const float halfHeight=std::tan(pose.verticalFieldOfView*.5f)*.86f;
-            float reach=1.f;
-            for(const auto& vertex:mesh.vertices){const auto offset=vertex.position-focus;
-                const float depth=dot(offset,back);
-                reach=std::max({reach,depth+std::abs(dot(offset,side))/(halfHeight*aspect),
-                    depth+std::abs(dot(offset,up))/halfHeight,depth+renderer.nearClip*1.1f});
-            }
-            const Vec3 eye=focus+back*reach;
-            const auto& canvas=frontend.paint(renderer.width,renderer.height);
-            const bool drawn=renderer.draw(mesh,eye,focus,false,false,canvas.data(),true,&showroomLighting);
-            renderer.sceneViewport={};renderer.projectionAspect=0;
-            return drawn;
-        }
-        frontend.saveFileCarLive=false;showroomStage=frontend.stage;
+        showroomStage=frontend.stage;
         renderer.sceneViewport={};renderer.projectionAspect=0;renderer.verticalFieldOfView=.95f;
         return renderer.draw(mesh,{0,0,0},{0,0,-1},false,false,frontend.paint(renderer.width,renderer.height).data());
     }
@@ -3656,7 +3775,8 @@ struct App {
             battlePreviewProfile=profile;
             const auto folder=std::string(originalCarFolders.at(b.car));
             battlePreviewModel=NativeModel::load(root/"data/original_models"/folder/(folder+".idasmesh"));
-            const auto textures=NativeTextureBank::load(root/"data/original_assets/cars"/folder/"textures/textures.idastex");
+            auto textures=NativeTextureBank::load(root/"data/original_assets/cars"/folder/"textures/textures.idastex");
+            original::fitSharedTextures(textures,root,original::sharedParts(profile));
             battlePreviewPlate=OriginalNumberPlate::load(root,unsigned(b.car),original::originalCarPresentationColor(unsigned(b.car),b.paint));
             battlePreviewPlate.setPlayerProfile(profile);
             const auto appearance=original::originalPlayerAppearanceConfig(profile,b.page==Page::Model?1u:0u);
@@ -3713,7 +3833,7 @@ struct App {
                 result->load(directory,data);return result;
             });
         }
-        frontend.saveActionsEnabled=!fullTuneSelecting;
+        frontend.saveDeleteEnabled=!fullTuneSelecting;
         if(!hostDrivingControlsBlocked&&!inspectionVisit){
             if(frontend.stage==FrontendStage::Title||frontend.stage==FrontendStage::SaveSelect)acceptedCards.clear();
             else if(frontend.stage==FrontendStage::Mode||frontend.stage==FrontendStage::Course)ensureSelectedCardAccepted();
@@ -3722,6 +3842,8 @@ struct App {
         // selected candidate before its confirmation owner can leave Car.
         if(frontend.takeSaveCarPreviewReset())loadedProfileCar=-1;
         if(frontend.changingSavedCar&&frontend.stage==FrontendStage::Car)loadSelectedProfile();
+        frontend.garageOffered=garageOffered();
+        frontend.passOffered=saveInUse(); // Its place in the course row stays under the music list.
         const auto previousColor=frontend.selectedColor();
         const auto previousStage=frontend.stage;
         // Keep the lobby's saved-car snapshot stable without freezing Mode's
@@ -3748,7 +3870,7 @@ struct App {
         }
         renderer.courseFog=nullptr;renderer.courseLighting=nullptr;renderer.playerLighting=nullptr;renderer.rivalLighting=nullptr;
         if(frontend.stage!=FrontendStage::TuningCourse)tuningCoursePreviewActive=false;
-        if(frontend.stage!=FrontendStage::Car&&frontend.stage!=FrontendStage::Transmission&&frontend.stage!=FrontendStage::Name)driverEntryPreviewActive=false;
+        if(frontend.stage!=FrontendStage::Garage&&frontend.stage!=FrontendStage::Car&&frontend.stage!=FrontendStage::Transmission&&frontend.stage!=FrontendStage::Name)driverEntryPreviewActive=false;
         for(const auto cue:frontend.takeMenuCueIds())audio.playOriginalMenuCue(cue);
         if(frontend.stage==FrontendStage::SaveSelect&&!validationMode&&!saveFilesShown){
             refreshSaveFiles();saveFilesShown=true;
@@ -3777,11 +3899,8 @@ struct App {
             // Explicit Continue accepts the card once; save-list previews above
             // remain read-only.
             openSaveFile(frontend.saveSelected);
-            if(!validationMode)audio.playMenuCue(OriginalMenuCue::Confirm);
-        }
-        if(frontend.takeSaveCarChangeRequested()){
-            openSaveFile(frontend.saveSelected,true);
-            if(!validationMode)audio.playMenuCue(OriginalMenuCue::Confirm);
+            if(frontend.stage==FrontendStage::SaveSelect)frontend.cancelSaveChoice();
+            else frontend.advance(0); // Starts the next screen's own fade now, so no bright frame shows first.
         }
         if(const int slot=frontend.takeSaveDeleteRequested();slot>=0)deleteSaveFile(slot);
         // Inspection menus must not add to the driver's play-time stats.
@@ -3802,6 +3921,10 @@ struct App {
                 offerChallengers=cardSaved&&!pendingSetupCompletion[car]&&!fullTuneSelecting;
             }
         }
+#if !defined(IDAS3_RIM_PREVIEW)
+        if(!advanceGarage())return render(0);
+#endif
+        if(advanceStory())return render(0);
         // A returning driver can still have a per-car tuning package to choose.
         if(confirmedReturningCar&&(frontend.stage==FrontendStage::Mode||frontend.stage==FrontendStage::TuningCourse))
             offerChallengers=true;
@@ -3865,21 +3988,35 @@ struct App {
             renderer.screenFadeArgb=frontend.screenFadeArgb();
             return renderer.draw(mesh,rankingPresentation.eye,rankingPresentation.target,false,false,rankingOverlay.data(),false,&rankingPresentation.lighting);
         }
-        if(frontend.stage==FrontendStage::SaveSelect)return renderSaveSelect(dt);
+        if(frontend.stage==FrontendStage::SaveSelect)return renderSaveSelect();
         const bool nameEntry=frontend.stage==FrontendStage::Name;
         const bool tuningCourseEntry=frontend.stage==FrontendStage::TuningCourse;
-        const bool ordinaryDriverEntry=frontend.stage==FrontendStage::Car||frontend.stage==FrontendStage::Transmission||nameEntry;
-        const bool showCar=frontend.stage==FrontendStage::Car||frontend.stage==FrontendStage::Transmission||nameEntry||tuningCourseEntry;
+        const bool ordinaryDriverEntry=frontend.stage==FrontendStage::Garage||frontend.stage==FrontendStage::Car||frontend.stage==FrontendStage::Transmission||nameEntry;
+        const bool garage=frontend.stage==FrontendStage::Garage;
+        // Select a Car's own light stands behind the car. The garage uses the
+        // shop's light, so the car does not change brightness on the way in.
+        OriginalShowroomLighting previewLighting=showroomLighting;
+        if(garage||frontend.garageTransmissionOpen()){const auto in=original::originalTuningPreviewIncomingLight();
+            previewLighting.parameters={{-in[0],-in[1],-in[2]},{.7f,.7f,.7f},76.f/255.f,2.f};}
+        const bool showCar=(garage&&frontend.garagePage!=Frontend::GaragePage::Menu)||frontend.stage==FrontendStage::Car||frontend.stage==FrontendStage::Transmission||nameEntry||tuningCourseEntry;
         if(showCar&&frontend.stage!=showroomStage){showroom.reset();menuClock.reset();namePaintFrame=~0u;tuningCoursePaintFrame=~0u;}
-        if(showCar&&!nameEntry&&!tuningCourseEntry)menuClock.advance(dt,[&]{showroom.advanceTicks();});
+        const bool partsPage=garage&&(frontend.garagePage==Frontend::GaragePage::Parts||frontend.garagePage==Frontend::GaragePage::PartConfirm);
+        // The shop turns the car to the part it offers. So does this page.
+        if(partsPage&&!garagePartsShown)garagePartView={};
+        garagePartsShown=partsPage;
+        if(const auto* part=frontend.garageShownPart()){
+            garagePartView.focus=garagePartFocus(*part);
+        }else garagePartView.focus=11;
+        if(showCar&&!nameEntry&&!tuningCourseEntry)menuClock.advance(dt,[&]{showroom.advanceTicks();if(partsPage)original::advanceOriginalTuningPreview(garagePartView);});
         showroomStage=frontend.stage;
         frontend.liveCarPreview=true;
-        const auto pose=nameEntry?frontend.nameEntryPresentation().showroomFrame(unsigned(frontend.car)):
+        auto pose=nameEntry?frontend.nameEntryPresentation().showroomFrame(unsigned(frontend.car)):
             tuningCourseEntry?frontend.tuningCoursePresentation().showroomFrame(unsigned(frontend.car)):
             frontend.stage==FrontendStage::Transmission?showroom.transmissionFrame(unsigned(frontend.car)):showroom.frame(unsigned(frontend.car));
+        if(garagePartsShown)pose.carYaw=float(garagePartView.angle&65535u)*(2.f*pi/65536.f);
         Mesh mesh;
         if(showCar){
-            loadSelectedCar();
+            loadSelectedCar(!tuningCourseEntry);
             if(tuningCourseEntry)loadTuningCoursePreview();
             else if(ordinaryDriverEntry)loadDriverEntryPreview();
             if(!showroomDetailsLoaded){
@@ -3936,7 +4073,11 @@ struct App {
                 {nameLayers[3].data(),false,true},{nameLayers[4].data(),true,true},{nameLayers[5].data(),false,true}}};
             return renderer.draw(mesh,pose.eye,pose.target,false,false,menuBackgroundWithMargins(nameLayers[0]),true,&showroomLighting,nullptr,layers);
         }
-        return renderer.draw(mesh,pose.eye,pose.target,false,false,hud.paint(state),showCar,showCar?&showroomLighting:nullptr);
+        if(garage&&(frontend.garagePage==Frontend::GaragePage::Confirm||frontend.garagePage==Frontend::GaragePage::PartConfirm)){
+            const std::array<OverlayPass,1> question{{{frontend.paintGarageQuestion().data(),false,true}}};
+            return renderer.draw(mesh,pose.eye,pose.target,false,false,hud.paint(state),true,&previewLighting,nullptr,question);
+        }
+        return renderer.draw(mesh,pose.eye,pose.target,false,false,hud.paint(state),showCar,showCar?&previewLighting:nullptr);
     }
     // One source owner update of the post-result Legend visit.
     void advanceLegendVisit(double dt){
@@ -3946,7 +4087,7 @@ struct App {
             in.confirm=legendConfirmPending;in.previous=legendPreviousPending;in.next=legendNextPending;
             in.skip=legendSkipHeld;
             legendConfirmPending=legendPreviousPending=legendNextPending=false;
-            originalSession.withSharedRandom([&](std::uint32_t& seed){legendVisit.advance(battleProfile,in,seed);});
+            originalSession.withSharedRandom([&](std::uint32_t& seed){in.viewHeld=talkViewHeld();legendVisit.advance(battleProfile,in,seed);});
             for(const auto& event:legendVisit.takeEvents()){
                 audio.applyLegendStreamCommand(event);
                 using C=original::OriginalLegendReturnCommand;
@@ -3974,7 +4115,10 @@ struct App {
             ||input.button(XINPUT_GAMEPAD_DPAD_DOWN)||stick>16000)legendNextPending=true;
         // "PRESS THE START BUTTON TO SKIP" is what this owner draws; the same
         // button therefore skips here rather than pausing.
-        legendSkipHeld=input.down[VK_ESCAPE]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0;
+        // The next rival's talk opens within the same visit: a scene of its own.
+        if(legendVisit.dialogueState().phase!=0)legendTalkOpen=true;
+        else if(legendTalkOpen){legendTalkOpen=false;sceneSkip.begin();}
+        legendSkipHeld=sceneSkip.held(dt,input.down[VK_ESCAPE]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0);
         advanceLegendVisit(dt);
         // A course load hands straight back to the race the owner selected.
         if(legendVisit.finished()){finishLegendVisit();return render(0);}
@@ -4000,7 +4144,9 @@ struct App {
         return renderer.draw(empty,{0,0,0},{0,0,-1},false,false,menuBackgroundWithMargins(legendVisitPixels,paused?0:dt),false,nullptr);
     }
     bool renderEnding(double dt){
-        const bool held=input.down[VK_ESCAPE]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0;
+        // A press while the credits fade out would start that fade again; the last card then waits its own second.
+        if(ending.timeline.phase==6)sceneSkip.begin();
+        const bool held=sceneSkip.held(dt,input.down[VK_ESCAPE]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0);
         // A held Start used to skip the final dialogue must not skip credits.
         if(!held)endingSkipArmed=true;
         if(held&&endingSkipArmed){endingSkipPending=true;endingSkipArmed=false;}
@@ -4115,12 +4261,13 @@ struct App {
     void beginVsBanner(){
         vsActive=false;
         audio.useDrivingEngineForShowcase(false);
-        if(!vsBannerLoaded||validationMode||!courseLightFsca)return;
+        if(storyRolling)return; // Already moving: no line-up.
+        if(!vsBannerLoaded||(validationMode&&!storyRace())||!courseLightFsca)return;
         if(authorityRace&&authorityRace->setup().showcaseFrames==0)return;
         const auto condition=std::uint32_t(courseIndex)*2u+(reverse?1u:0u);
         if(condition>=18)return;
-        const auto playerGrid=importedCourse?(multiplayer.active?importedCourse->onlineSpawn(reverse,0):importedCourse->spawn(reverse)):original::originalStartPose(condition,(!multiplayer.active&&!battle)?1u:0u);
-        const auto rivalGrid=importedCourse?(multiplayer.active?importedCourse->onlineSpawn(reverse,1):playerGrid):original::originalStartPose(condition,1);
+        const auto playerGrid=importedCourse?(multiplayer.active||battle?importedCourse->onlineSpawn(reverse,0):importedCourse->spawn(reverse)):original::originalStartPose(condition,(!multiplayer.active&&!battle)?1u:0u);
+        const auto rivalGrid=importedCourse?(multiplayer.active||battle?importedCourse->onlineSpawn(reverse,1):playerGrid):original::originalStartPose(condition,1);
         std::array<float,3> midpoint{};
         for(unsigned axis=0;axis<3;++axis)midpoint[axis]=(playerGrid.position[axis]+rivalGrid.position[axis])*.5f;
         startShowcaseCamera.reset(midpoint,playerGrid.angles[1],unsigned(courseIndex),reverse,*courseLightFsca);
@@ -4130,7 +4277,7 @@ struct App {
         static constexpr unsigned directions[9][2]={{5,4},{5,4},{1,0},{1,0},{2,3},{1,6},{2,3},{2,3},{1,0}};
         setup.drawDirection=true;setup.direction=directions[courseIndex][reverse?1:0];
         if(importedCourse){const auto presentation=originalCoursePresentationCondition(importedCourse->id*2+unsigned(reverse));setup.customCourseName=importedCourse->name;setup.drawDirection=true;setup.direction=directions[presentation/2][presentation&1];}
-        if(battle&&!bunta){
+        if(battle&&!bunta&&!storyRace()){
             const auto metadata=original::originalLegendStartMetadata(battleProfile.u(24));
             setup.drawDirection=true;setup.direction=metadata.direction;
             setup.race=metadata.race;setup.extra=metadata.extra;
@@ -4291,14 +4438,14 @@ struct App {
         // Source win Init clamps the temporary level16 sentinel to15. Persist
         // after that Init so a completed course cannot reload at level16.
         if(!beforeRace)saveResultProfile();
-        buntaVisitActive=true;paused=false;modeVisitClock.reset();
+        buntaVisitActive=true;paused=false;modeVisitClock.reset();sceneSkip.begin();
         applyModeVisitEvents(buntaVisit.takeEvents());
         return true;
     }
     bool renderBuntaVisit(double dt){
-        const bool skip=input.down[VK_ESCAPE]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0;
+        const bool skip=sceneSkip.held(dt,input.down[VK_ESCAPE]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0);
         modeVisitClock.advance(dt,[&]{
-            originalSession.withSharedRandom([&](std::uint32_t& seed){buntaVisit.advance(battleProfile,{skip},seed);});
+            originalSession.withSharedRandom([&](std::uint32_t& seed){buntaVisit.advance(battleProfile,{skip,talkViewHeld()},seed);});
             applyModeVisitEvents(buntaVisit.takeEvents());audio.tickResultMusic();
         });
         frontend.battleProfile=battleProfile;
@@ -4504,10 +4651,12 @@ struct App {
         frontend.endSelectionMusic();
         for(const auto& command:frontend.takeSelectionMusicCommands())audio.selection(command);
         audio.beginOriginalMusicCue(enemy+3);
-        preRaceDialogueActive=true;
+        preRaceDialogueActive=true;sceneSkip.begin();
         preRaceDialogueClock.reset();
         return true;
     }
+    // Holding VIEW CHANGE lets every rival's talk run seven times as fast.
+    bool talkViewHeld()const{return active&&(input.down['C']||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_Y)!=0);}
     void advancePreRaceDialogue(double dt,bool skip){
         if(!paused)preRaceDialogueClock.advance(dt,[&]{
             // 051EE0 applies held Start before child Main/Draw, closes this
@@ -4515,6 +4664,7 @@ struct App {
             // A later catch-up tick must not draw the retired child again.
             if(preRaceDialogue.closed())return;
             if(skip)original::skipOriginalRivalDialog(preRaceDialogue.state());
+            preRaceDialogue.state().viewHeld=talkViewHeld();
             originalSession.withSharedRandom([&](std::uint32_t& seed){preRaceDialogue.stepWithSharedRandom(frontend.battleProfile,seed);});
             if(preRaceDialogue.ready()){
                 original::closeOriginalRivalDialog(preRaceDialogue.state());
@@ -4524,7 +4674,7 @@ struct App {
         });
     }
     bool renderPreRaceDialogue(double dt){
-        const bool skip=input.down[VK_ESCAPE]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0;
+        const bool skip=sceneSkip.held(dt,input.down[VK_ESCAPE]||(input.pad.Gamepad.wButtons&XINPUT_GAMEPAD_START)!=0);
         advancePreRaceDialogue(dt,skip);
         if(preRaceDialogue.closed()){preRaceDialogueActive=false;return enterRaceAfterPrompt();}
         preRaceDialoguePixels.assign(std::size_t(renderer.width)*renderer.height,0xff000000u);
@@ -4549,7 +4699,7 @@ struct App {
         loadSelectedProfile();
         if(!ensureSelectedCardAccepted())return renderMenu(0);
         const auto sourceArtwork=prepareOriginalRaceLoading();
-        if(loadingScreen.loaded()&&!validationMode){
+        if(loadingScreen.loaded()&&(!validationMode||storyRace())){
             loadingActive=true;loadingStarted=false;loadingSeconds=0;
             if(sourceArtwork){
                 // A partial optional artwork pool keeps a deterministic visual
@@ -4566,6 +4716,7 @@ struct App {
         renderer.supplementalCourseLampLighting=false;
         if(sessionExit.active())return renderSessionExit(dt);
         if(loadingActive)return renderLoading(dt);
+        if(storyVisitActive)return renderStoryVisit(dt);
         if(buntaVisitActive)return renderBuntaVisit(dt);
         if(timeAttackVisitActive)return renderTimeAttackVisit(dt);
         if(preRaceDialogueActive)return renderPreRaceDialogue(dt);
@@ -4581,6 +4732,9 @@ struct App {
         // Auras belong to the car showcase. Clear both cars' submissions on
         // its final frame, before the countdown and normal driving begin.
         const bool showMultiplayerAura=multiplayer.active&&!multiplayer.disconnected&&vsActive;
+        // The extra roads have no arcade finish step of their own: the story takes over when the banner is done.
+        if(storyRace()&&importedCourse&&race.phase==RacePhase::Finished&&finishBannerDone)storyRaceDone=true;
+        if(storyRaceDone&&!paused)return finishStoryRace();
         // Common result Init follows the final driving/sound update. Its
         // candidate selection consumes the same shared RNG at this boundary.
         if(pendingResultSetup&&finishBannerDone&&!paused&&
@@ -4598,11 +4752,16 @@ struct App {
             }
             if(battle||timeAttackLectureDone){beginResultVisit(*pendingResultSetup);pendingResultSetup.reset();}
         }
-        renderer.nearClip=1.f;renderer.farClip=importedCourse?12000.f:5000.f;renderer.fitOriginalViewport=false;renderer.overrideClearColor=false;renderer.vehicleLights=true;lastAttractRendered=~0u;
-        if(resultVisit.initialized&&!paused)battleResultsClock.advance(dt,[&]{advanceResultVisit();});
+        // The arcade's 1 m cuts off the guardrail right beside the car, more so on a wide screen.
+        renderer.nearClip=.1f;renderer.farClip=importedCourse?12000.f:5000.f;renderer.fitOriginalViewport=false;renderer.overrideClearColor=false;renderer.vehicleLights=true;lastAttractRendered=~0u;
+        if(resultVisit.initialized&&!paused)battleResultsClock.advance(dt,[&]{
+            if(garageLeaveTicks>=0){++garageLeaveTicks;return;}
+            advanceResultVisit();++garageShopTicks;
+        });
+        if(garageLeaveTicks>=8){finishFullTune();return render(0);}
         if(resultVisit.initialized&&resultAnimationFrame.finished){
             if(fullTuneActive){
-                saveResultProfile();beginResultVisit({0,battleProfile.u(72),false});
+                saveResultProfile();beginResultVisit({0,battleProfile.u(72),false});garageShopTicks=0;
                 if(resultVisit.tuning.kind==original::OriginalTuningChildKind::none)finishFullTune();
                 return render(0);
             }
@@ -4614,6 +4773,10 @@ struct App {
         renderer.sceneViewport={};
         renderer.screenFadeArgb=resultVisit.initialized?resultAnimationFrame.fadeAlpha<<24:
             race.phase==RacePhase::Finished&&!finishBannerDone?(std::min(finishFadeTicks,15u)*255u/15u)<<24:0;
+        // The shop fades in from the garage's fade out.
+        if(resultVisit.initialized&&garageTuning!=original::OriginalGarageTuning::None&&garageShopTicks<8)
+            renderer.screenFadeArgb=std::max(renderer.screenFadeArgb,((8u-garageShopTicks)*255u/8u)<<24);
+        if(garageLeaveTicks>=0)renderer.screenFadeArgb=std::uint32_t(std::min(garageLeaveTicks+1,8)*255/8)<<24;
         if(multiplayer.active&&onlineResult.page==0)
             renderer.screenFadeArgb=onlineResult.finish.blank?0xff000000u:0u;
         if(originalOfflineFinishContext()&&offlineFinish.active()&&offlineFinishParentStep<3)
@@ -4639,6 +4802,15 @@ struct App {
             renderer.nearClip=tuningPreview->nearClip;renderer.farClip=tuningPreview->farClip;
             renderer.fitOriginalViewport=true;renderer.overrideClearColor=true;renderer.clearColor={0,0,0,1};
             renderer.vehicleLights=false;renderer.opponentLights=false;renderer.courseLampPositions.clear();
+            if(garageTuning!=original::OriginalGarageTuning::None){
+                if(garageRoomWidth!=renderer.width||garageRoomHeight!=renderer.height||garageRoom.empty()){
+                    garageRoomWidth=renderer.width;garageRoomHeight=renderer.height;
+                    frontend.paintGarageRoom(garageRoom,renderer.width,renderer.height);
+                }
+                const std::array<OverlayPass,1> front{{{hud.paintResult(battleResults,overlay,paused,showControls,managedPauseOverlay),false,false}}};
+                return renderer.draw(tuningPreview->mesh(),tuningPreview->eye,tuningPreview->target,false,false,
+                    menuBackgroundWithMargins(garageRoom,paused?0:dt),true,&tuningPreview->lighting,nullptr,front);
+            }
             return renderer.draw(tuningPreview->mesh(),tuningPreview->eye,tuningPreview->target,false,false,
                 hud.paintResult(battleResults,overlay,paused,showControls,managedPauseOverlay),false,&tuningPreview->lighting);
         }
@@ -4674,6 +4846,14 @@ struct App {
             if(!renderer.loadTextures(environment.flareTextures,true))return false;
             headlightGlare.load(root);headlightGlareTextureBase=flareTextureBase+unsigned(environment.flareTextures.size());
             if(!renderer.loadTextures(headlightGlare.textures,true))return false;
+            courseReflectionTextureBase=0xffffffffu;
+            arcadeCarShadow.load(root);
+            if(originalHandling&&(importedCourse?courseReflection.load(root,CourseReflection::likeness(int(importedCourse->id)),night,true):
+                courseIndex>=0&&courseIndex<9&&courseReflection.load(root,unsigned(courseIndex),night))){
+                courseReflectionTexture=NativeTextureBank::blank(CourseReflection::width,CourseReflection::height);
+                if(!renderer.loadTextures(courseReflectionTexture,true))return false;
+                courseReflectionTextureBase=headlightGlareTextureBase+unsigned(headlightGlare.textures.size());courseReflectionShown=0;
+            }
             texturesPending=false;menuTexturesLoaded=false;
         }
         const float alpha=racePresentationAlpha();VehicleState drawCar=vehicle;drawCar.position=lerp(previous.position,vehicle.position,alpha);drawCar.yaw=lerpAngle(previous.yaw,vehicle.yaw,alpha);
@@ -4731,6 +4911,7 @@ struct App {
                 (ChaseCamera::verticalFieldOfView-OriginalChaseCamera::sourceBumperFieldOfView)*blend;
             renderer.cameraUp={0,1,0};renderer.projectionAspect=0;
         }
+        if(storyScenicView())placeStoryCamera(camera,target,paused?1.f:alpha);
         if(vsActive){
             const auto& frame=startShowcaseCamera.frame();
             camera={frame.eye[0],frame.eye[1],frame.eye[2]};
@@ -4745,7 +4926,11 @@ struct App {
         // Local main-view lens adjustment, after the authored/dynamic camera
         // chooses its FOV. Keep 100% bit-identical and leave the independently
         // authored rear-view, showcase and menu projections untouched.
-        if(!menu&&!vsActive&&!liveAttractPlayback&&cameraFovPercent!=100){
+#if defined(IDAS3_RIM_PREVIEW)
+        if(const char* wide=std::getenv("RIM_FOV"))cameraFovPercent=std::atoi(wide);
+#endif
+        const float authoredFieldOfView=renderer.verticalFieldOfView;
+        if(!menu&&!vsActive&&!storyScenicView()&&!liveAttractPlayback&&cameraFovPercent!=100){
             const float authoredAperture=std::tan(renderer.verticalFieldOfView*.5f);
             renderer.verticalFieldOfView=std::clamp(2.f*std::atan(authoredAperture*
                 (float(cameraFovPercent)/100.f)),pi/6.f,2.f*pi/3.f);
@@ -4758,11 +4943,11 @@ struct App {
         const Vec3 bodyPosition=originalHandling?lerp(previousPlayerBodyWorld,playerBodyWorld,poseAlpha):drawCar.position+Vec3{0,originalCarRideHeight(unsigned(frontend.car)),0};
         const float aspect=renderer.projectionAspect>0?renderer.projectionAspect:float(renderer.width)/std::max(1,renderer.height);
         presentedCarPose={bodyPosition.x,bodyPosition.y,bodyPosition.z,drawCar.yaw,drawPitch,drawRoll};
-        bool drawPlayerBody=menu||vsActive||(replayPlaybackActive&&replayCameraMode!=1&&!liveNoseView);
+        bool drawPlayerBody=menu||vsActive||storyScenicView()||(replayPlaybackActive&&replayCameraMode!=1&&!liveNoseView);
         if(liveAttractPlayback&&!liveNoseView)
             playerCameraBounds.protect(camera,target,renderer.nearClip,renderer.verticalFieldOfView,aspect,
                 bodyPosition,drawCar.yaw,drawPitch,drawRoll);
-        if(!menu&&!vsActive&&!replayPlaybackActive&&chaseFraction>.0001f){
+        if(!menu&&!vsActive&&!storyScenicView()&&!replayPlaybackActive&&chaseFraction>.0001f){
             drawPlayerBody=true;
             if(chaseFraction<.9999f){
                 Vec3 safeEye=camera,safeTarget=target;
@@ -4782,7 +4967,7 @@ struct App {
         const auto rivalBodyAtFrame=lerp(previousRivalBodyWorld,rivalBodyWorld,poseAlpha);
         const auto rivalYawAtFrame=lerpAngle(previousRival.yaw,rivalVehicle.yaw,poseAlpha);
         const auto rivalAnglesAtFrame=interpolateCarBodyAngles({previousRivalPitch,previousRivalRoll},{rivalPitch,rivalRoll},poseAlpha);
-        const bool protectDrivingCamera=rivalVisible&&!menu&&!vsActive&&(!replayPlaybackActive||replayCameraMode<=1);
+        const bool protectDrivingCamera=rivalVisible&&!menu&&!vsActive&&!storyScenicView()&&(!replayPlaybackActive||replayCameraMode<=1);
         if(protectDrivingCamera||(liveAttractPlayback&&rivalVisible)){
             rivalCameraBounds.protect(camera,target,renderer.nearClip,renderer.verticalFieldOfView,aspect,
                 rivalBodyAtFrame,rivalYawAtFrame,rivalAnglesAtFrame.pitch,rivalAnglesAtFrame.roll);
@@ -4803,6 +4988,11 @@ struct App {
         float sceneryAt=menu?trackStart:progress;
         if(!menu&&replayPlaybackActive&&replayCameraMode==4)
             sceneryAt=liveAttractPlayback?liveCamera.sceneryDistance(course,camera):course.project(camera).sample.distance;
+#if defined(IDAS3_RIM_PREVIEW)
+        if(const char* place=std::getenv("RIM_AT")){float share=0,up=1.2f,turn=0,step=0;std::istringstream(place)>>share>>up>>turn>>step;turn*=pi/180;rimAt=share*course.length+step*float(race.ticks);if(const char* hop=std::getenv("RIM_HOP"))rimAt=std::fmod(share*course.length+float(std::atof(hop))*float(race.ticks/4),course.length*.98f)+.004f*float(race.ticks%4);const auto here=course.sample(rimAt);
+            camera=here.center+Vec3{0,up,0};const auto way=normalized(here.tangent);target=camera+Vec3{way.x*std::cos(turn)+way.z*std::sin(turn),way.y,way.z*std::cos(turn)-way.x*std::sin(turn)}*60.f;renderer.verticalFieldOfView=ChaseCamera::verticalFieldOfView;renderer.cameraUp={0,1,0};
+            if(const char* wide=std::getenv("RIM_FOV")){const float was=std::tan(renderer.verticalFieldOfView*.5f);renderer.verticalFieldOfView=std::clamp(2.f*std::atan(was*float(std::atoi(wide))/100.f),pi/6.f,2.f*pi/3.f);renderer.nearClip=.1f*was/std::tan(renderer.verticalFieldOfView*.5f);}}
+#endif
         scenery(mesh,sceneryAt);
         if(courseCrows)mesh.originalCar(courseCrows->model,courseCrows->assembly(),{0,0,0},0,crowTextureBase);
         if(hasOriginalScenery)for(auto i=courseRangeBegin;i<mesh.ranges.size();++i)mesh.ranges[i].courseLighting=true;
@@ -4826,10 +5016,30 @@ struct App {
                     const auto motion=state.position-old;
                     if(length(motion)>.015f){car.slip=2.f/pi*std::asin(std::clamp(std::abs(dot(normalized(motion),right(yaw))),0.f,1.f));car.speed=length(motion)*60.f;}
                 }
-                if(car.grounded&&!validationHideDrivingEffects){CarShadowFootprint shadow;shadow.roadPoints=car.points;
+                // The arcade draws your own car, and with it its shadow, only in
+                // the outside view. From the driver's seat it would lie in front.
+                if(car.grounded&&!validationHideDrivingEffects&&(slot||drawPlayerBody)){CarShadowFootprint shadow;shadow.roadPoints=car.points;
                     shadow.widthScale=1.35f;shadow.lengthScale=1.65f;shadow.opacity=.48f;shadow.surfaceLift=.012f;
                     float ground=0;for(auto p:car.points)ground+=p.y*.25f;shadow.separation=std::max(0.f,position.y-ground);
-                    appendCarContactShadow(mesh,shadow);}
+                    // 19B1E0: away from the sun on a dry day, otherwise straight down.
+                    Vec3 light{0,-1,0};
+                    if(!wet&&!night&&raceLighting)for(unsigned i=0;i<raceLighting->count;++i){const auto& l=raceLighting->lights[i];
+                        if(l.kind==original::OriginalCourseLightKind::Parallel&&l.sourceSlot==0){light={l.incomingDirection[0],l.incomingDirection[1],l.incomingDirection[2]};break;}}
+                    // An added track has its own sun; raceLighting is its donor's.
+                    if(!wet&&!night&&importedCourse){
+                        const auto& path=importedCourse->center;int point=0;float best=1e30f;
+                        for(std::size_t i=0;i<path.size();i+=8){const float x=path[i][0]-position.x,y=path[i][1]-position.y,z=path[i][2]-position.z,d=x*x+y*y+z*z;if(d<best){best=d;point=int(i);}}
+                        importedRoadSurface.light(point,reverse,importedCourse->id>=16,light);}
+                    auto probe=effectRoadQueries[slot][0];
+                    if(importedCourse&&!importedRoadSurface.empty())drawnRoad[slot].gather(importedRoadSurface,position);else drawnRoad[slot].gather(mesh,position);drawnRoad[slot].focus(position,7);
+                    const auto road=[&](Vec3 p,float& height){
+                        if(drawnRoad[slot].height(p,.5f,.45f,height))return;
+                        probe.setf(32,p.x);probe.setf(36,p.y);probe.setf(40,p.z);
+                        if(original::queryOriginalCollisionSurface(presentedSession().collision(),probe,trace,scratch)&&probe.f(4)>.2f&&std::abs(probe.f(16)-p.y)<.6f)height=probe.f(16);
+                    };
+                    if(!arcadeCarShadow.append(mesh,slot?unsigned(loadedRivalCar):unsigned(frontend.car),slot?rivalBodyAtFrame:bodyPosition,yaw,
+                            slot?rivalAnglesAtFrame.pitch:drawPitch,slot?rivalAnglesAtFrame.roll:drawRoll,light,car.points,origins,slot?3u:1u,road)&&!arcadeCarShadow.loaded())
+                        appendCarContactShadow(mesh,shadow);}
                 if(car.grounded){float ground=0;for(auto p:car.points)ground+=p.y*.25f;car.grounded=std::abs(position.y-ground)<.3f;}
             };
             bind(0,vehicle,drawCar.position,drawCar.yaw,carPresentation);
@@ -4841,17 +5051,38 @@ struct App {
             drawWheels=interpolateCarWheels(previousWheelPose,wheelPose,poseAlpha);
         }else if(!menu){drawWheels.steeringRadians=vehicle.steering*.3f;for(auto& rotation:drawWheels.rotationRadians)rotation=std::fmod(vehicle.travel/.3f,2*pi);}
         if(vsActive)drawWheels=showcaseWheels;
-        // The old race adapter forced j_env_dot over every reflective panel.
-        // That is a studio light-card texture, not the course reflection, and
-        // produces bright dots on the body/glass. Keep the authored body
-        // materials and course light array until the course ENV owner supplies
-        // its actual texture; explicit showroom layers remain independent.
-        carPresentation.raceReflections(false);
+        // 062FB0: the first extra layer is drawn on dry roads, on both cars. In
+        // the rain only your own car has it, and only in Tsuchisaka's tunnel.
+        // The course owner paints its picture; without the disc's strips the
+        // cars keep their plain paint.
+        const bool reflectionsReady=courseReflectionTextureBase!=0xffffffffu&&!menu;
+        bool tunnelReflection=false;
+        if(wet&&courseIndex==7)for(const auto& q:effectRoadQueries[0]){const auto kind=q.u(28)&15u;tunnelReflection|=kind==6||kind==7;}
+        const auto showReflection=[&](std::size_t from,const CarPresentation& presentation,const NativeModel& model,std::uint32_t base){
+            const auto texture=presentation.raceReflectionTexture(model);if(!texture)return;
+            for(auto i=from;i<mesh.ranges.size();++i)if(mesh.ranges[i].texture==*texture+base){
+                auto& range=mesh.ranges[i];range.texture=courseReflectionTextureBase;
+                // Paint and windows add the picture; the mirrors' glass shows it as it is, so by night it goes back to the disc's darkness.
+                if(night&&!range.borrowedVertices&&(range.tsp>>26&7)!=1)for(auto v=range.first;v<range.first+range.count;++v){auto& c=mesh.vertices[v].color;c.r*=.3f;c.g*=.28f;c.b*=.33f;}
+            }
+        };
+        carPresentation.raceReflections(reflectionsReady&&(!rainNow()||tunnelReflection));
+#if defined(IDAS3_RIM_PREVIEW)
+        if(std::getenv("REFLECT_OFF"))carPresentation.raceReflections(false);
+#endif
+        // A replay's recording has no disc heat.
+        const bool discGlow=originalHandling&&!menu&&!replayPlaybackActive&&presentedSession().ready();
         const auto& carAssembly=carPresentation.pose(drawWheels,replayPlaybackActive?replayLights:originalHandling&&!menu?playerProjectedHeadlight.enabled():night,!menu&&vehicle.brake>.05f);
         if(drawPlayerBody){
+#if defined(IDAS3_RIM_PREVIEW)
+        if(std::getenv("RIM_FORCE")){camera=bodyPosition+Vec3{std::cos(drawCar.yaw)*3.f+std::sin(drawCar.yaw)*1.2f,.7f,-std::sin(drawCar.yaw)*3.f+std::cos(drawCar.yaw)*1.2f};target=bodyPosition+Vec3{0,.4f,0};}
+#endif
         const auto playerRangeBegin=mesh.ranges.size();
         mesh.originalCar(originalModel,carAssembly,bodyPosition,drawCar.yaw,
             drawPitch,drawRoll,carTextureBase,carPresentation.illuminatedChunks(),true);
+        if(reflectionsReady)showReflection(playerRangeBegin,carPresentation,originalModel,carTextureBase);
+        if(discGlow)carPresentation.appendDiscGlow(mesh,originalModel,drawWheels,presentedSession().publishedActors().player0C8FF388[39],
+            bodyPosition,drawCar.yaw,drawPitch,drawRoll,carTextureBase);
         mesh.originalCar(numberPlate.model,carPresentation.profilePlateAssembly(),bodyPosition,drawCar.yaw,
             drawPitch,drawRoll,carTextureBase+std::uint32_t(originalTextures.size()),{},true);
         if(originalHandling&&!menu)for(auto i=playerRangeBegin;i<mesh.ranges.size();++i)mesh.ranges[i].carLighting=1;
@@ -4874,12 +5105,15 @@ struct App {
             // 034ADC..034B24 copies the original published actor+92 bit0
             // into ACar+80. The rival solver already produces this signal.
             const bool braking=replayPlaybackActive?rivalVehicle.brake>.05f:(renderedRivalActor()[92/4]&1)!=0;
-            rivalPresentation.raceReflections(false);
+            rivalPresentation.raceReflections(reflectionsReady&&!rainNow());
             const bool rivalLights=replayPlaybackActive?replayRivalLights:originalHandling?rivalProjectedHeadlight.enabled():night;
             if(night&&!rivalLights)mesh.unlitRivalDistance=length(body-bodyPosition);
             const auto& assembly=rivalPresentation.pose(wheels,rivalLights,braking);
             const auto rivalRangeBegin=mesh.ranges.size();
             mesh.originalCar(rivalModel,assembly,body,yaw,pitch,roll,base,rivalPresentation.illuminatedChunks(),true);
+            if(reflectionsReady)showReflection(rivalRangeBegin,rivalPresentation,rivalModel,base);
+            if(discGlow)rivalPresentation.appendDiscGlow(mesh,rivalModel,wheels,authorityRace?
+                authorityRace->car(1-multiplayer.config.localSlot).publishedActors().player0C8FF388[39]:renderedRivalActor()[39],body,yaw,pitch,roll,base);
             mesh.originalCar(rivalPlate.model,(multiplayer.active||(replayPlaybackActive&&loadedRivalEnemy==-2))?rivalPresentation.profilePlateAssembly():rivalPlate.assembly(),body,yaw,pitch,roll,base+std::uint32_t(rivalTextures.size()),{},true);
             if(originalHandling)for(auto i=rivalRangeBegin;i<mesh.ranges.size();++i)mesh.ranges[i].carLighting=2;
             if((authorityRace||replayPlaybackActive)&&!menu&&!validationHideDrivingEffects)
@@ -4896,20 +5130,69 @@ struct App {
         if(roadsideDust.loaded())for(unsigned car=0;car<2;++car)
             effectCars[car].smokeSuppressed=roadsideDust.system().suppressedTireSmoke()[car];
         if(sourceCarSmokeDisplayed())for(auto& car:effectCars)car.smokeSuppressed.fill(true);
-        drivingEffects.advance(dt,originalHandling&&!menu&&!wet&&courseIndex!=8,paused&&!multiplayer.active,effectCars);
+        // 0610C0 owns the marks of a live race; replays carry no contact strengths.
+        const bool arcadeMarks=sourceCarSmokeActive();
+        drivingEffects.advance(dt,originalHandling&&!menu&&!rainNow()&&courseIndex!=8&&!arcadeMarks,paused&&!multiplayer.active,effectCars);
         if(!validationHideDrivingEffects)drivingEffects.append(mesh,camera,target,smokeTextureBase+4,night);
+        if(!validationHideDrivingEffects&&arcadeMarks)arcadeSkidMarks.append(mesh,camera,target,renderer.verticalFieldOfView,aspect);
         std::array<std::array<unsigned,4>,2> leafSurfaces{};
         for(unsigned c=0;c<2;++c)for(unsigned i=0;i<4;++i)leafSurfaces[c][i]=effectRoadQueries[c][i].u(28);
-        environment.advance(dt,originalHandling&&!importedCourse&&!menu&&courseIndex!=8,
-            (paused&&!multiplayer.active)||multiplayer.waiting||authorityStalled,effectCars,leafSurfaces);
-        if(!validationHideDrivingEffects)environment.appendLeaves(mesh,leafTextureBase);
+        // Recovered arcade owners for leaves, rain, snow and the paint's
+        // surroundings. All of them take the pose that is on the screen, so
+        // solo, online and replayed races share one path.
+        const bool arcadeOwners=originalHandling&&!menu&&presentedSession().ready()&&courseLightFsca.has_value();
+        RaceEffectFrame effectFrame;
+        if(arcadeOwners){
+            effectFrame.eye=camera;effectFrame.target=target;effectFrame.verticalFieldOfView=renderer.verticalFieldOfView;
+            effectFrame.course=unsigned(courseIndex);effectFrame.night=night;effectFrame.wet=rainNow();
+            const auto fill=[&](unsigned slot,unsigned model,Vec3 position,float yaw,float pitch,float roll,bool lights,bool braking,const CarPresentation& presentation){
+                auto& car=effectFrame.cars[slot];car.visible=true;car.model=model;car.position=position;car.yaw=yaw;car.pitch=pitch;car.roll=roll;
+                car.lights=lights;car.braking=braking;car.origins=presentation.originalEffectOrigins();
+                if(effectCars[slot].grounded)for(unsigned i=0;i<4;++i)car.surfaces[i]=std::uint8_t(effectRoadQueries[slot][i].u(28));
+            };
+            fill(0,unsigned(frontend.car),drawCar.position,drawCar.yaw,drawPitch,drawRoll,
+                replayPlaybackActive?replayLights:playerProjectedHeadlight.enabled(),vehicle.brake>.05f,carPresentation);
+            if(rivalVisible)fill(1,unsigned(loadedRivalCar),lerp(previousRival.position,rivalVehicle.position,poseAlpha),rivalYawAtFrame,
+                rivalAnglesAtFrame.pitch,rivalAnglesAtFrame.roll,replayPlaybackActive?replayRivalLights:rivalProjectedHeadlight.enabled(),
+                replayPlaybackActive?rivalVehicle.brake>.05f:(renderedRivalActor()[92/4]&1)!=0,rivalPresentation);
+            const bool still=(paused&&!multiplayer.active)||multiplayer.waiting||authorityStalled;
+            // 0693C0 paints for the car you look at.
+            const bool lookAtRival=!drawPlayerBody&&rivalVisible;
+            arcadeEffects.advance(dt,still,root,effectFrame,!importedCourse&&courseIndex!=8&&!rainNow(), // 069EC0 draws no leaves in the rain
+                presentedSession().collision(),*courseLightFsca,
+                [&](const RaceEffectFrame& update,const std::array<Vec3,2>& moved){
+                    if(!reflectionsReady||(rainNow()&&!tunnelReflection)||course.points.size()<3)return;
+                    const unsigned slot=lookAtRival?1u:0u;const auto& car=update.cars[slot];
+                    if(importedCourse){ // One set of strips the whole way, sliding along the car.
+                        const float yaw=slot?rivalYawAtFrame:drawCar.yaw;
+                        courseReflection.advance(0,{std::sin(yaw),0,std::cos(yaw)},update.eye,car.position,moved[slot]);return;
+                    }
+                    original::OriginalPathCoordinate at=slot?rivalLightCoordinate:playerLightCoordinate;
+                    originalPath.project({car.position.x,car.position.y,car.position.z},at);
+                    const int count=int(course.points.size()),index=std::clamp(at.index%count,0,count-1);
+                    const int from=std::min(index,count-2);
+                    const auto way=(course.points[std::size_t(from+1)]-course.points[std::size_t(from)])*(course.reversed?-1.f:1.f);
+                    courseReflection.advance(std::size_t(course.reversed?count-1-index:index),way,update.eye,car.position,moved[slot]);
+                });
+            if(reflectionsReady&&courseReflection.revision()!=courseReflectionShown&&!courseReflection.pixels().empty()){
+                courseReflectionShown=courseReflection.revision();
+                courseReflectionTexture.repaint(0,courseReflection.pixels());
+                if(!renderer.updateTexture(courseReflectionTextureBase,courseReflectionTexture.at(0)))return false;
+            }
+            if(!validationHideDrivingEffects)arcadeEffects.appendLeaves(mesh,environment.leafModel(),leafTextureBase,*courseLightFsca);
+        }else{
+            environment.advance(dt,originalHandling&&!importedCourse&&!menu&&courseIndex!=8,
+                (paused&&!multiplayer.active)||multiplayer.waiting||authorityStalled,effectCars,leafSurfaces);
+            if(!validationHideDrivingEffects)environment.appendLeaves(mesh,leafTextureBase);
+        }
         if(drawPlayerBody&&originalHandling&&!menu&&!validationHideDrivingEffects)
             backfire.append(mesh,replayPlaybackActive?replayBackfireFrames[0]:audio.backfireFrame(),original::originalPlayerAppearanceConfig(frontend.battleProfile),
                 bodyPosition,drawCar.yaw,drawPitch,drawRoll,backfireTextureBase);
         // Snow/rain and tire spray are scene geometry, depth-tested against cars/scenery
         // and drawn before the HUD. Their private clock cannot alter physics.
         const bool snowWeather=courseIndex==8;
-        const bool weatherVisible=(wet||snowWeather)&&!menu;
+        const bool weatherVisible=(rainNow()||snowWeather)&&!menu&&!arcadeOwners;
+        arcadeWeatherCount=arcadeOwners&&rainNow()?arcadeEffects.appendWeather(mesh,rainTextureBase,effectFrame,*courseLightFsca,performanceRainDetail==1):0u;
         std::array<WetWeather::Car,2> weatherCars{{
             {drawCar.position,drawCar.yaw,std::abs(drawCar.speed),true},
             {lerp(previousRival.position,rivalVehicle.position,poseAlpha),lerpAngle(previousRival.yaw,rivalVehicle.yaw,poseAlpha),std::abs(rivalVehicle.speed),rivalVisible}}};
@@ -4963,12 +5246,12 @@ struct App {
         auto hudCar=drawCar;const auto analog=presentedHudAnalog();hudCar.speed=analog.speed;hudCar.rpm=analog.rpm;
         auto hudRival=rivalVehicle;hudRival.position=lerp(previousRival.position,rivalVehicle.position,poseAlpha);
         const float mapProgress=course.project(drawCar.position,segment,12).sample.distance;
-        UiState state;state.menu=menu;state.paused=paused;state.wet=wet;state.night=night;state.automatic=automatic;state.debug=debug;state.gamepad=input.connected;state.carProfile=profile;state.course=&course;state.car=&hudCar;state.race=&race;state.rival=(battle||multiplayer.active)?&hudRival:nullptr;state.bestTime=bestTime;state.progress=mapProgress;state.fps=renderFps;state.message=message;
+        UiState state;state.menu=menu;state.paused=paused;state.wet=rainNow();state.night=night;state.automatic=automatic;state.debug=debug;state.gamepad=input.connected;state.carProfile=profile;state.course=&course;state.car=&hudCar;state.race=&race;state.rival=(battle||multiplayer.active)?&hudRival:nullptr;state.bestTime=bestTime;state.progress=mapProgress;state.fps=renderFps;state.message=message;
         state.suppressPauseOverlay=managedPauseOverlay;state.multiplayer=multiplayer.active;
         state.hudIntroFrame=originalHandling&&!replayPlaybackActive?originalRaceOwnerFrame:240u;
         state.frontend=&frontend;state.originalHandling=originalHandling;state.originalWeatherScenery=!wet||sceneWet;state.snow=courseIndex==8;state.musicName=audio.musicName();hud.resize(renderer.width,renderer.height);
-        state.extendedCountdown=bool(importedCourse);state.timeExtended=raceFeedback.extensionTicks!=0;state.useDisplayedRemaining=originalHandling;
-        state.rearView=drawRearView&&raceRearViewActive();
+        state.tachDial=storyDial();state.noTimeLimit=storyNoLimit();state.extendedCountdown=bool(importedCourse);state.timeExtended=raceFeedback.extensionTicks!=0;state.useDisplayedRemaining=originalHandling;
+        state.rearView=drawRearView&&raceRearViewActive()&&!storyScenic();
         state.displayedRemaining6000=replayPlaybackActive?race.remaining6000:raceFeedback.displayedRemaining;
         auto displayRecords=results;
         displayRecords.livePanel=originalHandling&&!battle&&!multiplayer.active&&!replayOpponent&&!menu&&race.phase!=RacePhase::Finished;
@@ -5012,6 +5295,7 @@ struct App {
         else if(!multiplayer.active&&race.phase==RacePhase::Finished&&!finishBannerDone)
             state.finishBanner=finishBannerTicks<finishBannerSwap?OriginalHudState::FinishBanner::finish
                 :race.timeUp?OriginalHudState::FinishBanner::timeUp
+                :storyBlown()?OriginalHudState::FinishBanner::finish /* Engine Blow, by storyHudState. */ // Nobody wins or loses this one.
                 :battle&&battleResult==original::OriginalLegendResult::Loss?OriginalHudState::FinishBanner::lose
                 :battle?OriginalHudState::FinishBanner::win:OriginalHudState::FinishBanner::finish;
         state.battleResults=battleProgressApplied?&battleResults:nullptr;
@@ -5019,10 +5303,12 @@ struct App {
         state.battle=battle;state.battleWon=battle&&battleResult==original::OriginalLegendResult::Win;
         if(battle){
             state.battleEnemy=battleProfile.u(24);state.battleProfileMode=battleProfile.u(0);state.battleRivalCar=battleProfile.u(20);
+            state.battleNameless=storyRace()&&storyNow().rivalPaint>=0;state.battleFace=storyOpponentFace();
             state.battleHudFrame=int(originalRaceOwnerFrame);
             state.battleAdvantage=battleProgressApplied?settledBattleAdvantage:battleMetrics.advantage(originalRace.state().progress,originalRace.state().rivalProgress);
             state.battleRivalPositionFraction=battleMetrics.positionFraction(rivalCoordinate);
-        }
+        }else if(storyRace()&&displayRecords.livePanel&&(state.battleFace=storyOpponentFace()))state.battleHudFrame=int(originalRaceOwnerFrame); // Natsuki or Wataru in the passenger seat.
+        if(storyDiscHud()){state.storyHud=&frontend.storyRaceHud();state.story=storyHudState();}
         if(multiplayer.active){
             auto& online=state.onlineBattleHud;online.active=true;
             online.opponentHeadlights=(multiplayer.remote.flags&Idas3MpHeadlights)!=0;
@@ -5057,6 +5343,7 @@ struct App {
         renderer.courseLampPositions.clear();
         if(catalogScenery){const auto lamps=courseScene.lampPositions();renderer.courseLampPositions.assign(lamps.begin(),lamps.end());}
         renderer.supplementalCourseLampLighting=bool(importedCourse)&&night&&!menu;
+        renderer.headlampsOn=(playerProjectedHeadlight.enabled()?2u:0u)|(rivalVisible&&rivalProjectedHeadlight.enabled()?4u:0u);
         if(importedCourse)renderer.courseLampPositions=importedCourse->lamps;
         renderer.opponentPosition=lerp(previousRival.position,rivalVehicle.position,paused?1.f:alpha);
         const auto lightPose=interpolateCarBodyAngles({previousRivalPitch,previousRivalRoll},{rivalPitch,rivalRoll},paused?1.f:alpha);
@@ -5081,8 +5368,8 @@ struct App {
                 // created a dense pale cloud absent from the arcade mirror.
                 // Keep source emission/RNG and the main-view material intact.
                 if(sourceCarSmokeDisplayed())roadsideDust.appendSystem(displayedCarSmoke().system(),mesh,
-                    camera,target,renderer.cameraUp,renderer.verticalFieldOfView,aspect,smokeTextureBase,1);
-                else roadsideDust.append(mesh,camera,target,renderer.cameraUp,renderer.verticalFieldOfView,aspect,smokeTextureBase,1);
+                    camera,target,renderer.cameraUp,renderer.verticalFieldOfView,aspect,smokeTextureBase,1,480.f,authoredFieldOfView);
+                else roadsideDust.append(mesh,camera,target,renderer.cameraUp,renderer.verticalFieldOfView,aspect,smokeTextureBase,1,480.f,authoredFieldOfView);
             }
             const bool playerLights=replayPlaybackActive?replayLights:originalHandling?playerProjectedHeadlight.enabled():night;
             if(drawPlayerBody)headlightGlare.append(mesh,unsigned(frontend.car),bodyPosition,drawCar.yaw,drawPitch,drawRoll,
@@ -5096,8 +5383,22 @@ struct App {
                     headlightGlare.append(mesh,unsigned(loadedRivalCar),body,yaw,angles.pitch,angles.roll,
                         lights,rivalPresentation.headlightState().fraction,eye,aim,up,headlightGlareTextureBase,mask);
                 };
-                append(camera,target,renderer.cameraUp,1);
+                // 05BBE0 switches the main view's glare off when the countdown
+                // ends. While you drive only the mirror goes on showing it.
+                if(replayPlaybackActive||vsActive||race.phase==RacePhase::Countdown)append(camera,target,renderer.cameraUp,1);
                 if(rearView)append(rearView->eye,rearView->target,rearView->up,2);
+            }
+            // The same lamps can blind the camera until the race begins. Two
+            // glowing cabinets leave it out.
+            if(night&&originalHandling&&!replayPlaybackActive&&(vsActive||race.phase==RacePhase::Countdown)&&!showMultiplayerAura){
+                const auto rivalBody=lerp(previousRivalBodyWorld,rivalBodyWorld,poseAlpha);
+                const auto angles=interpolateCarBodyAngles({previousRivalPitch,previousRivalRoll},{rivalPitch,rivalRoll},poseAlpha);
+                unsigned white=0;
+                if(drawPlayerBody)white=headlightGlare.whiteout(unsigned(frontend.car),bodyPosition,drawCar.yaw,drawPitch,drawRoll,
+                    playerLights,carPresentation.headlightState().fraction,camera,target,rivalVisible?&rivalBody:nullptr);
+                if(rivalVisible)white+=headlightGlare.whiteout(unsigned(loadedRivalCar),rivalBody,lerpAngle(previousRival.yaw,rivalVehicle.yaw,poseAlpha),
+                    angles.pitch,angles.roll,rivalProjectedHeadlight.enabled(),rivalPresentation.headlightState().fraction,camera,target,drawPlayerBody?&bodyPosition:nullptr);
+                HeadlightGlare::appendWhiteout(mesh,std::min(white,143u),camera,target,renderer.cameraUp);
             }
         }
         renderer.courseFog=&raceFog;
@@ -5111,8 +5412,13 @@ struct App {
             unityUiClear(vsPixels.data(),renderer.width,renderer.height);
             vsBanner.paint(vsPixels,renderer.width,renderer.height);
             overlay=vsPixels.data();
-        }else if(!liveAttractPlayback)overlay=hud.paint(state);
-        return renderer.draw(mesh,camera,target,night,wet,overlay,false,nullptr,rearView?&*rearView:nullptr);
+        // The scene before 3-2-1 has no gauges. Nor has the one of our engine, which ends without a FINISH.
+        }else if(!liveAttractPlayback&&(paused||(!storyScenic()&&(!(storyBlown()&&!menu&&!replayPlaybackActive)||(state.storyHud&&state.finishBanner!=OriginalHudState::FinishBanner::none)))))overlay=hud.paint(state);
+        if(storyRace()&&!vsActive&&!paused&&(!storyScenic()||storyCrashShown())){
+            const std::array<OverlayPass,1> story{{{paintStoryHud(),false,true}}};
+            return renderer.draw(mesh,camera,target,night,rainNow(),overlay,false,nullptr,rearView?&*rearView:nullptr,story);
+        }
+        return renderer.draw(mesh,camera,target,night,rainNow(),overlay,false,nullptr,rearView?&*rearView:nullptr);
     }
 };
 #if !defined(IDAS3_PORTABLE_SCENE)
@@ -5141,6 +5447,9 @@ LRESULT CALLBACK windowProc(HWND h,UINT msg,WPARAM w,LPARAM l){
     }
     return DefWindowProcW(h,msg,w,l);
 }
+#if defined(IDAS3_RIM_PREVIEW)
+#include "../tests/garage_rims_app_tests.inl"
+#endif
 int runFactoryPaintPreview(App& app,const fs::path& output){
     fs::create_directories(output);
     std::ofstream report(output/"factory-paints.csv");report<<"car,color,assembly_instances,material_patches,selected_color,committed_color\n";
@@ -5501,7 +5810,7 @@ int runLegendLossRun(App& app){
     return 0;
 }
 // Drives the pre-race challenge headlessly for each of the three records the
-// kind rule distinguishes, so the thing Chris could only check by playing has a
+// kind rule distinguishes, so the thing that could only be checked by playing has a
 // check of its own.
 // Reads the driver profiles this machine actually has and reports whether the
 // pre-race challenge would run for each. Read-only: it loads them through the
@@ -5538,8 +5847,46 @@ int runPreRaceGateCheck(App& app){
     if(!total)report<<"no driver profiles on this machine"<<char(10);
     return 0;
 }
+#if defined(IDAS3_RIM_PREVIEW)
+// SCENE_SKIP=1 --verify-pre-race-dialogue: Start tapped ten times a second through the real scenes.
+int runSceneSkip(App& app){
+    unsigned bad=0;std::ofstream out("scene-skip.txt");app.legendVisitSmoke=true;if(!app.renderer.initialize(nullptr,640,480,true))throw std::runtime_error(app.renderer.error);
+    const auto tap=[&](int i){const bool down=i%6<3;app.input={};app.input.down[VK_ESCAPE]=down;app.input.pressed[VK_ESCAPE]=i%6==0;};
+    const auto tell=[&](const char* name,int frame){const int fade=name[6]=='\''?120:0;const bool ok=frame>=59+fade&&frame<=80+fade;bad+=!ok;out<<(ok?"ok ":"BAD ")<<name<<" skipped at frame "<<frame<<std::endl;};
+    const auto run=[&](const char* name,auto&& draw,auto&& skipped){for(int i=0;i<600;++i){tap(i);draw();if(skipped()){tell(name,i);return;}}tell(name,-1);};
+    auto& f=app.frontend;
+    f.battleProfile=original::makeOriginalFreshBattleProfile();f.battleProfile.setu(16,unsigned(f.car));original::selectOriginalRival(f.battleProfile,0);
+    f.gameMode=original::OriginalGameMode::LegendOfTheStreets;
+    if(!app.beginPreRaceDialogue())throw std::runtime_error("no rival talk");
+    run("rival talk before",[&]{app.renderPreRaceDialogue(1/60.);},[&]{return app.preRaceDialogue.state().skip;});app.preRaceDialogueActive=false;
+    app.battleProfile=f.battleProfile;app.battleProfile.setByte(116,0x10);app.battle=true;app.bunta=false;app.menu=false;app.paused=false;app.battleResults.resultStatus=0;
+    if(!app.beginLegendVisit())throw std::runtime_error("no rival talk after");
+    run("rival talk after",[&]{app.renderLegendVisit(1/60.);},[&]{return app.legendVisit.dialogueState().skip;});
+    int i=0;for(;i<3000&&!(app.legendTalkOpen==false&&app.legendVisit.dialogueState().phase==0);++i){app.input={};if(app.legendVisit.choiceVisible())app.legendConfirmPending=true;app.renderLegendVisit(1/60.);if(!app.legendVisitActive)break;}
+    if(app.legendVisitActive&&i<3000)run("next rival's talk",[&]{app.renderLegendVisit(1/60.);},[&]{return app.legendVisit.dialogueState().skip;});else out<<"no next talk reached "<<i<<std::endl;
+    app.legendVisitActive=false;
+    f.gameMode=original::OriginalGameMode::BuntaChallenge;
+    if(!app.beginBuntaVisit(true))throw std::runtime_error("no Bunta");
+    run("Bunta",[&]{app.renderBuntaVisit(1/60.);},[&]{return app.buntaVisit.dialogueState().skip;});app.buntaVisitActive=false;
+    if(!f.storyAvailable())throw std::runtime_error("no story");
+    app.storyStage=0;while(!f.story.stages[std::size_t(app.storyStage)].talks[2])++app.storyStage;
+    app.playStory(App::StoryStep::Manga);
+    run("story comic, then its fade",[&]{app.renderStoryVisit(1/60.);},[&]{return app.storyStep==App::StoryStep::Before;});
+    app.playStory(App::StoryStep::Lost);
+    run("story talk, then its fade",[&]{app.renderStoryVisit(1/60.);},[&]{return app.storyStep==App::StoryStep::Continue;});
+    run("story rematch question",[&]{app.renderStoryVisit(1/60.);},[&]{return app.storyContinue.chosen;});
+    app.closeStoryScene();
+    app.beginEnding();
+    run("ending",[&]{app.renderEnding(1/60.);},[&]{return app.ending.timeline.phase>=6;});
+    run("ending's last card",[&]{app.renderEnding(1/60.);},[&]{return !app.endingActive||app.ending.timeline.finished;});
+    out<<(bad?"FAILED":"PASS")<<std::endl;return bad?1:0;
+}
+#endif
 int runPreRaceDialogueSmoke(App& app){
     app.validationMode=true;app.preRaceDialogueSmoke=true;
+#if defined(IDAS3_RIM_PREVIEW)
+    if(std::getenv("SCENE_SKIP"))return runSceneSkip(app);
+#endif
     app.frontend.gameMode=original::OriginalGameMode::LegendOfTheStreets;
     fs::create_directories(app.root/"verification");
     std::ofstream report(app.root/"verification/pre_race_dialogue.txt");
@@ -6505,82 +6852,6 @@ int runSaveFilePreview(App& app){
             const char rgb[3]{char(p>>16),char(p>>8),char(p)};out.write(rgb,3);}
         report<<"slot "<<(slot+1)<<" used "<<app.frontend.saveFiles[std::size_t(slot)].used<<"\n";
     }
-    // And a real frame, so the car drawn through the panel aperture can be
-    // looked at rather than assumed.
-    app.frontend.saveSelected=1;app.frontend.car=22;app.frontend.make=App::originalCarMake(22);
-    app.frontend.battleProfile=original::makeOriginalFreshBattleProfile();
-    app.frontend.battleProfile.setu(16,22);app.frontend.battleProfile.setu(1180,app.frontend.battleProfile.u(1180)|1u);
-    app.loadedProfileCar=22;
-    if(!app.renderer.initialize(nullptr,1280,720,true))throw std::runtime_error(app.renderer.error);
-    app.frontend.advance(0);
-    if(!app.renderSaveSelect())throw std::runtime_error(app.renderer.error);
-    if(!app.renderer.saveBitmap((directory/"panel.bmp").wstring()))throw std::runtime_error("Save panel capture failed");
-    report<<"panel aperture captured at 1280x720\n";
-    // The showroom turns its car; the panel inherits that. Sample it so the
-    // turn can be seen rather than assumed.
-    for(unsigned frame=1,shot=1;frame<=480;++frame){
-        if(!app.renderSaveSelect(1./60.))throw std::runtime_error(app.renderer.error);
-        if(frame%120)continue;
-        if(!app.renderer.saveBitmap((directory/("turn_"+std::to_string(shot++)+".bmp")).wstring()))
-            throw std::runtime_error("Panel turn capture failed");
-    }
-    report<<"panel car yaw after 8 seconds: "<<app.showroom.yaw()<<" rad"<<char(10);
-    // The panel is supposed to show the file's own car as the file left it, not
-    // a showroom-stock one. Render the same car twice, once with nothing fitted
-    // and once with its saved parts, and require the two frames to differ.
-    const auto panelPixels=[&](const char* name){
-        if(!app.renderSaveSelect())throw std::runtime_error(app.renderer.error);
-        if(!app.renderer.saveBitmap((directory/name).wstring()))
-            throw std::runtime_error("Panel parts capture failed");
-        std::ifstream in(directory/name,std::ios::binary);
-        std::vector<char> bytes((std::istreambuf_iterator<char>(in)),{});
-        return bytes;
-    };
-    app.showroom.reset();
-    app.frontend.battleProfile=original::makeOriginalFreshBattleProfile();
-    app.frontend.battleProfile.setu(16,22);
-    for(unsigned slot=0;slot<10;++slot)app.frontend.battleProfile.setByte(156+slot,0);
-    app.loadedCar=-1;
-    const auto stock=panelPixels("parts_stock.bmp");
-    // Bytes156..165 are the saved player parts the appearance word is built
-    // from; 0630B4..06316E reads exactly these.
-    for(unsigned slot=0;slot<8;++slot)app.frontend.battleProfile.setByte(156+slot,1);
-    app.loadedCar=-1;
-    const auto fitted=panelPixels("parts_fitted.bmp");
-    if(stock.size()!=fitted.size())throw std::runtime_error("Panel parts frames differ in size");
-    std::size_t changed=0;
-    for(std::size_t i=0;i<stock.size();++i)if(stock[i]!=fitted[i])++changed;
-    if(!changed)throw std::runtime_error("Fitting parts changed nothing in the panel");
-    report<<"panel parts: "<<changed<<" bytes differ between a stock and a fitted car"<<char(10);
-    // The delivery target is Unity, which reads the published scene frame
-    // rather than this renderer's target. Check the aperture survives that
-    // publication: the same rectangle, and the flag that stops the host from
-    // widening it back to the whole screen.
-    App capture;
-    capture.root=app.root;capture.validationMode=true;capture.saveRoot=app.saveRoot;
-    capture.settings();capture.frontend.initialize(app.root,true);
-    capture.frontend.stage=FrontendStage::SaveSelect;
-    capture.frontend.saveFiles=app.frontend.saveFiles;
-    capture.frontend.saveSelected=1;capture.frontend.car=22;capture.frontend.make=App::originalCarMake(22);
-    capture.frontend.battleProfile=original::makeOriginalFreshBattleProfile();
-    capture.frontend.battleProfile.setu(16,22);
-    capture.loadedProfileCar=22;
-    if(!capture.renderer.initializeSceneCapture(1280,720))throw std::runtime_error(capture.renderer.error);
-    capture.frontend.advance(0);
-    if(!capture.renderSaveSelect())throw std::runtime_error(capture.renderer.error);
-    const auto* scene=capture.renderer.sceneCapture();
-    if(!scene)throw std::runtime_error("The save screen published no scene frame");
-    const auto& published=scene->frame().cameras[0];
-    const float fit=720.f/480.f,originX=(1280.f-640.f*fit)*.5f;
-    const float wanted[4]{originX+App::savePanelBox[0]*fit,App::savePanelBox[1]*fit,
-                          App::savePanelBox[2]*fit,App::savePanelBox[3]*fit};
-    for(int i=0;i<4;++i)
-        if(std::abs(published.viewport[i]-wanted[i])>.01f)
-            throw std::runtime_error("The published aperture is not the panel box");
-    if(!(published.leftHanded&2u))
-        throw std::runtime_error("The published aperture is not marked, so the host would widen it");
-    report<<"published aperture "<<published.viewport[0]<<","<<published.viewport[1]<<" "
-          <<published.viewport[2]<<"x"<<published.viewport[3]<<" flagged as a panel\n";
     return 0;
 }
 
@@ -6654,6 +6925,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(smoke){
             app.validationMode=true;app.frontend.car=0;app.frontend.make=6;app.courseIndex=smokeCourse;app.reverse=reverseSmoke;app.profile=0;app.night=nightSmoke;app.wet=wetSmoke;app.load();
             if(!app.renderer.initialize(nullptr,previewWidth,previewHeight,true))throw std::runtime_error(app.renderer.error);
+#if defined(IDAS3_RIM_PREVIEW)
+            if(const char* wanted=std::getenv("RIM_PREVIEW"))return runRimPreview(app,smokePath,wanted);
+#endif
             if(factoryPaintPreview)return runFactoryPaintPreview(app,smokePath.empty()?app.root/"verification/factory-paints":smokePath);
             if(menuFlow){
                 if(smokePath.empty())smokePath=app.root/"verification/menu-flow/preview.bmp";

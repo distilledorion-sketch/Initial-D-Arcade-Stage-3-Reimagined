@@ -23,6 +23,7 @@ struct OriginalHudState {
     // Inputs are original6000/sec cumulative checkpoints, not section deltas.
     // 065DF0..065E32 subtracts the preceding checkpoint for each visible row.
     bool timePanel=false;
+    bool noLimit=false; // No TIME label or countdown; the total and the sections stay.
     bool simpleTime=false; // Saved card: total/countdown remain; omit section rows.
     float slide208=0,slide212=0; // Original +D0 labels / +D4 backing strips.
     bool extendedCountdown=false; // Imported courses may start above the original 99-second cap.

@@ -38,7 +38,7 @@ void applyOriginalMusicParameterPatch(OriginalMusicVoiceParameters& destination,
 // The caller assigns a new monotonic voice ID for each NoteOn and owns tails.
 // Retune matches channel+layerOffset across all active voices (including tails),
 // sets their key to event.note, and updates pitch/TL+volume context without
-// restarting sample/envelope. The used source mono channels have no glide.
+// restarting sample/envelope. The used source mono channels have no glide; ordinary notes may, see OriginalMusicPlayback::beginSlide.
 class OriginalMusicSequence {
 public:
     using Callback=std::function<void(const OriginalMusicSequenceEvent&)>;

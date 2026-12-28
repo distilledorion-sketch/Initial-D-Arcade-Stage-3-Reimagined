@@ -112,8 +112,10 @@ public:
         OriginalPathCoordinate initialCoordinate,OriginalRacePoint position);
     void resetImported(std::vector<OriginalRacePoint> center,std::vector<OriginalRacePoint> left,
         std::vector<OriginalRacePoint> right,bool reverse,const OriginalRaceRuleRow& row,
-        std::int32_t initialSeconds,std::array<std::int32_t,6> bonuses,OriginalRacePoint position);
+        std::int32_t initialSeconds,std::array<std::int32_t,6> bonuses,OriginalRacePoint position,bool battle=false);
     void start();
+    // Host extension for the story: a race that ends before the authored goal.
+    void setGoal(std::int32_t index){if(index>0&&index<row_.goalIndex)row_.goalIndex=index;}
     // Host retire action: enter the existing timeout result without a finish.
     bool retire();
     // Called once per original60Hz Main update. vehicleStopped is exactly

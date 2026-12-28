@@ -16,6 +16,9 @@ struct OriginalRivalPath {
     std::uint32_t condition{},inclusiveLastIndex{};
     // Includes the source capacity after the valid prefix: pace reads i+11.
     std::vector<std::array<float,3>> points;
+    // Host extension for roads the arcade does not have: a speed (km/h) for each point, in place of the source's
+    // tables. Such a path also brings its own last index and has no regions or 100 to 990 m bands.
+    std::vector<float> hostSpeeds;
 };
 class OriginalRivalData {
 public:
@@ -32,6 +35,8 @@ private:
 };
 struct OriginalRivalPaceInputs {
     std::uint32_t aiDifficulty=0; // Optional host difficulty; zero retains original arithmetic.
+    float hostSpeedLimit=0,hostPace=1; // Optional host ceiling, km/h, and share of his pace; 0 and 1 retain original arithmetic.
+    bool hostClose=false; // Optional: the host watches the gap itself, so his two far-apart speeds are not used.
     std::uint32_t condition0C9015CC=0,profile0CAA9868=0;
     std::uint32_t level0C9015D0=0,opponentProgress0C901644=0;
     std::array<std::uint32_t,8> progress0C901604{};

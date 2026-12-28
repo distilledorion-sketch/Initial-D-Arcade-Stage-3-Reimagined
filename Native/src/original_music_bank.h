@@ -58,6 +58,9 @@ struct OriginalMusicBank {
     std::uint32_t combinationTableOffset=0,programTableOffset=0;
     std::uint32_t volumeTableOffset=0,sequenceTableOffset=0,sampleTableOffset=0;
     std::vector<std::array<std::uint8_t,128>> volumeTables;
+    // Slide length of each song channel, in voice services (8 TimerB ticks);
+    // zero means its notes do not slide. ARM1498 copies it from the instrument.
+    std::array<std::uint16_t,16> slideDurations{};
 };
 // Fills every sample's band-limited levels. Off the hardware-exact path.
 void buildOriginalMusicBandLimitedLevels(OriginalMusicBank&,unsigned levels);

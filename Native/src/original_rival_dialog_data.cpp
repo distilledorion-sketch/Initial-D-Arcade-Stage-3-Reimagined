@@ -1,4 +1,5 @@
 #include "original_rival_dialog_data.h"
+#include "character_names.h"
 #include <bit>
 #include <cmath>
 #include <fstream>
@@ -21,6 +22,7 @@ OriginalRivalDialogData OriginalRivalDialogData::load(const std::filesystem::pat
     Reader f(root/"data/original_assets/rival_dialog/dialog.idasdialog");
     require(f.bytes(8)==std::string("IDAS3RD1",8));const auto version=f.word();require((version==1||version==2)&&f.word()==31&&f.word()==24);
     OriginalRivalDialogData out;
+    loadCharacterNames(root);
     out.japanese_=version==2;
     for(auto&id:out.identities_){id.character=f.word();id.backgroundCourse=f.word();id.backgroundNight=f.word();id.portrait=f.text(31);
         require(id.character<31&&id.backgroundCourse<9&&id.backgroundNight<2&&!id.portrait.empty());
@@ -54,6 +56,14 @@ OriginalRivalDialogData OriginalRivalDialogData::load(const std::filesystem::pat
             require(r.tokens.back().bytes=="E");
         }
         b.end();
+    }
+    // Spoken lines are the '*' tokens; every other token is a scene command.
+    if(version==1&&characterNamesActive()){
+        const auto rename=[](OriginalRivalDialogRecord& r){
+            for(auto& token:r.tokens)if(token.bytes.front()=='*')token.bytes=withCharacterNames(token.bytes);
+        };
+        for(auto& r:out.records_)rename(r);
+        for(auto& r:out.buntaRecords_)rename(r);
     }
     return out;
 }

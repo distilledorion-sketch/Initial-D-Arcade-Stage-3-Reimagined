@@ -78,7 +78,7 @@ int main(int argc,char**argv)try{
         f.advance(6./60.);
         unsigned revs=0;for(const auto& e:f.takeAttractAudioEvents())revs+=e.startAccepted;
         require(revs==1,"Start must produce exactly one rev from every attract screen");
-        f.confirm();require(f.takeSaveFileChosen(),"Save file choice never reaches the host");
+        f.confirm();f.advance(24./60.);require(f.takeSaveFileChosen(),"Save file choice never reaches the host");
     }
     std::cout<<"PASS all8 attract owners, full loop, camera/data clock, audio events, widescreen conversation and Start during every owner\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

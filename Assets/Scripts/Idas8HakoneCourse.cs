@@ -27,6 +27,7 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
     AreaFog areaFog; float areaFogPoint=-1;
     Vector4 lastAreaFog; Color lastAreaFogColor;
     int lightingProfile=-1,foliageSamples=-1;
+    readonly Idas3ImportedDraw quick=new Idas3ImportedDraw();
     sealed class Scenery { public Placement source; public MeshFilter filter; public MeshRenderer renderer; public Transform transform; public Vector3 position; public bool tree; public int lod=-2; public Quaternion authoredRotation; }
     readonly List<Scenery> scenery=new List<Scenery>(); Mesh[] sourceMeshes; int[] sourceMaterials;
     // A whole cell keeps its meshes if its nearest and farthest points are
@@ -118,7 +119,9 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
         view=Idas3ReplayViewer.Instance!=null?Idas3ReplayViewer.Instance.View:host!=null?host.GetComponent<Camera>():null;
         if(view==null)return;
         bool active=(SceneFlags&16384u)!=0&&(SceneFlags&(1u|4096u|262144u|IdasSpecialStageEnnaCourse.SceneFlag))==0;
-        if(active!=visible){foreach(Transform child in transform)child.gameObject.SetActive(active);visible=active;}
+        if(quick.Asleep&&!quick.Active)quick.Release(); // Quick drawing stopped: Unity's renderers take over again.
+        if(active!=visible){foreach(Transform child in transform)if(!quick.Sleeping(child.gameObject))child.gameObject.SetActive(active);visible=active;}
+        if(!active)quick.Hide();
         if(!active){
             failedUserTrack=0;
             // Menus/results may return to this same race. Once another scenery
@@ -143,6 +146,16 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
             UpdateAreaFog(nearest);
         }
         UpdateLighting(nearest);UpdateFoliageAntialiasing();UpdateScenery(cameraPosition);
+        if(Idas3ImportedDraw.Available&&!quick.Active&&!quick.Refused)TakeQuick();
+        if(quick.Active)quick.Show(true,cameraPosition);
+    }
+    void TakeQuick(){
+        if(!quick.HasItems)foreach(Transform child in transform){
+            var renderer=child.GetComponent<MeshRenderer>();
+            if(renderer!=null&&renderer.sharedMaterial!=lampGlowMaterial)quick.Add(renderer,skies.Contains(child)?Idas3ImportedDraw.Mode.Sky:Idas3ImportedDraw.Mode.Still);
+        }
+        foreach(var item in scenery)quick.Changed(item.renderer,FacesCamera(item)?Idas3ImportedDraw.Mode.Facing:Idas3ImportedDraw.Mode.Still);
+        quick.Take(sourceMeshes,materials,lampCellBuffer,lampLightBuffer);
     }
     void LoadVariant(string selected){
         double loadBegan=diagnosticTiming?Time.realtimeSinceStartupAsDouble:0;
@@ -174,7 +187,9 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
         Debug.Log("HAKONE condition loaded: "+selected+" / "+data.source);
         if(diagnosticTiming){DiagnosticLoadMs=(Time.realtimeSinceStartupAsDouble-loadBegan)*1000;DiagnosticLoad.totalMs=DiagnosticLoadMs;++DiagnosticLoadCount;Debug.Log("IMPORTED_LOAD_TIMING: "+JsonUtility.ToJson(DiagnosticLoad));}
     }
+    bool FacesCamera(Scenery item)=>!item.tree||BillboardTree(item.lod);
     void ClearScene(){
+        quick.Clear();
         ClearLampLightingGrid();
         ClearLampGlows();
         foreach(Transform child in transform){child.gameObject.SetActive(false);Destroy(child.gameObject);}
@@ -423,7 +438,7 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
         if(material=="hillclimb_O_barricade_panel_mat1"||material=="hillclimb_O_barricade_panel")return 1;
         return 0;
     }
-    void UpdateDirection(){foreach(var item in directionalScenery)item.renderer.enabled=item.uphill==reverse;}
+    void UpdateDirection(){foreach(var item in directionalScenery)item.renderer.enabled=item.uphill==reverse;quick.AllChanged();}
     void UpdateAreaFog(float pathPoint){
         if(pathPoint==areaFogPoint)return;
         bool first=areaFogPoint<0;areaFogPoint=pathPoint;var keys=areaFog.keys;Vector4 fog=Vector4.zero;Color color=Color.black;
@@ -436,6 +451,7 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
         if(!first&&fog.Equals(lastAreaFog)&&color.Equals(lastAreaFogColor))return;
         lastAreaFog=fog;lastAreaFogColor=color;
         foreach(var m in materials){m.SetVector("_ImportedAreaFog",fog);m.SetColor("_ImportedAreaFogColor",color);}
+        quick.AreaFog(fog,color);
     }
     void UpdateLighting(float pathPoint) {
         int selected=0;
@@ -444,7 +460,7 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
         // profile. Both directions follow the first list.
         foreach(var e in data.lightingEvents[!IdZero(LoadedCourse)&&reverse?1:0].points) if(pathPoint>=e.point) selected=e.profile;
         if(selected==lightingProfile)return;
-        lightingProfile=selected; var profile=data.lighting[selected];
+        lightingProfile=selected; var profile=data.lighting[selected];quick.TintChanged();
         var sun=new Vector4(-profile.sunDirection[0],-profile.sunDirection[1],-profile.sunDirection[2],0);
         var fog=wet!=null?new Color(wet.fogColor[0],wet.fogColor[1],wet.fogColor[2],1):new Color(profile.fogColor[0],profile.fogColor[1],profile.fogColor[2],1);
         // Stage 8 scattering is mapped to the main renderer's native atmosphere
@@ -553,7 +569,7 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
         vertices=points;normals=ns;uv=ts;uv2=ts2;colors=cs;indices=ix;return flags;
     }
     void UpdateFoliageAntialiasing(){
-        int samples=QualitySettings.antiAliasing;if(samples==foliageSamples)return;foliageSamples=samples;
+        int samples=QualitySettings.antiAliasing;if(samples==foliageSamples)return;foliageSamples=samples;quick.LooksChanged();
         for(int i=0;i<materials.Length;i++){
             // Coverage smooths leaf silhouettes without transparent depth sorting.
             // Keep the authored alpha test when the player has disabled MSAA.
@@ -598,6 +614,7 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
         foreach(var item in scenery){
             if(item.source.kind!="tree"||item.lod<0)continue;
             if(!item.renderer.enabled||item.filter.sharedMesh!=sourceMeshes[item.source.meshes[item.lod]])throw new InvalidOperationException("Visible tree lost its LOD mesh");
+            if(quick.Active)continue; // Turned on the graphics card instead.
             if(BillboardTree(item.lod)){var facing=view.transform.position-item.filter.transform.position;facing.y=0;if(facing.sqrMagnitude>.01f&&Vector3.Dot(item.filter.transform.forward,facing.normalized)<.99f)throw new InvalidOperationException("Distant tree is edge-on");}
             else if(Quaternion.Angle(item.transform.rotation,item.authoredRotation)>.01f)throw new InvalidOperationException("3D tree lost its authored orientation");
         }
@@ -642,7 +659,7 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
                 Vector3 farthest=new Vector3(Mathf.Abs(delta.x),Mathf.Abs(delta.y),Mathf.Abs(delta.z))+cell.bounds.extents;
                 if(TreeLod(nearest,previous,dense)==previous&&
                    TreeLod(SceneryDistanceSquared(farthest.sqrMagnitude,detail),previous,dense)==previous){
-                    if(turnTrees&&!dense&&previous==2)
+                    if(turnTrees&&!dense&&previous==2&&!quick.Active)
                         foreach(var item in cell.items)FaceCamera(item,cameraPosition);
                     continue;
                 }
@@ -669,8 +686,9 @@ public sealed partial class Idas8HakoneCourse : MonoBehaviour
             if(lod>=0) { int index=item.source.meshes[lod]; item.filter.sharedMesh=sourceMeshes[index]; item.renderer.sharedMaterial=materials[sourceMaterials[index]];
                 if(!billboard)item.transform.rotation=item.authoredRotation;
             }
+            quick.Changed(item.renderer,billboard?Idas3ImportedDraw.Mode.Facing:Idas3ImportedDraw.Mode.Still);
         }
-        if(lod>=0&&billboard)FaceCamera(item,cameraPosition);
+        if(lod>=0&&billboard&&!quick.Active)FaceCamera(item,cameraPosition);
         return lod;
     }
 }

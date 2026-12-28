@@ -38,6 +38,13 @@ int main(int argc,char** argv)try{
     check(actualNext.vertices.size()==expectedNext.vertices.size()&&std::memcmp(actualNext.vertices.data(),expectedNext.vertices.data(),actualNext.vertices.size()*sizeof(Vertex))==0,"Repainting consumed lifecycle/RNG state");
     Mesh behind;check(dust.append(behind,eye,eye-(target-eye),{0,1,0},fov,4.f/3.f,0,1)==0,"Dust behind camera rendered");
     Mesh wide;check(dust.append(wide,eye,target,{0,1,0},fov,32.f/9.f,0,1)>0,"Wide camera lost dust");
+    // The player's lens setting (up to 200%) must not thin or crop the clouds.
+    const auto densest=[](const Mesh& mesh){float most=0;for(const auto& v:mesh.vertices)most=(std::max)(most,v.v);return most;};
+    for(const float percent:{.5f,1.5f,2.f}){
+        const float lens=2*std::atan(std::tan(fov*.5f)*percent);Mesh seen;
+        check(dust.append(seen,eye,target,{0,1,0},lens,4.f/3.f,0,1,480.f,fov)>0,"Lens setting lost dust");
+        check(percent<1||densest(seen)>densest(dustMesh)*.8f,"Lens setting thinned the dust");
+    }
     // Ordinary tire smoke is suppressed only on wheels with admitted dust.
     DrivingEffects tire;std::array<DrivingEffects::Car,2> effectCars;
     effectCars[0].grounded=effectCars[0].visible=true;effectCars[0].speed=20;effectCars[0].slip=.5f;

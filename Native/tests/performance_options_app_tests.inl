@@ -32,14 +32,14 @@ int runPerformanceOptionsAppTests(App& app){
             check(app.render(0),"Quality render succeeds");
             const auto& frame=app.renderer.sceneCapture()->frame();
             check(frame.viewCount==2,"Mirror remains enabled at every quality level");
-            if(detail==0){fullCount=app.wetWeather.count;fullVertices=frame.vertexCount;check(fullCount>0,"Full wet effects visible");}
-            if(detail==1)check(app.wetWeather.count>0&&app.wetWeather.count<fullCount&&frame.vertexCount<fullVertices,"Reduced rain emits fewer vertices");
+            if(detail==0){fullCount=app.arcadeWeatherCount;fullVertices=frame.vertexCount;check(fullCount>0,"Full wet effects visible");}
+            if(detail==1)check(app.arcadeWeatherCount>0&&app.arcadeWeatherCount<fullCount&&frame.vertexCount<fullVertices,"Reduced rain emits fewer vertices");
             check(app.race.ticks==ticks&&length(app.vehicle.position-position)==0&&app.battleProfile.words==profile&&
                 app.originalSession.contactCompletion().randomSeed0C37C778==seed&&app.wet,"Quality does not change race ticks, car, profile, driving RNG or wet condition");
-            log<<"course="<<course<<" detail="<<detail<<" views="<<frame.viewCount<<" weatherQuads="<<app.wetWeather.count<<" vertices="<<frame.vertexCount<<'\n';
+            log<<"course="<<course<<" detail="<<detail<<" views="<<frame.viewCount<<" weatherQuads="<<app.arcadeWeatherCount<<" vertices="<<frame.vertexCount<<'\n';
         }
         app.performanceRainDetail=0;
-        check(app.render(0)&&app.wetWeather.count==fullCount&&app.renderer.sceneCapture()->frame().viewCount==2,"Restoring Original restores weather and mirror");
+        check(app.render(0)&&app.arcadeWeatherCount==fullCount&&app.renderer.sceneCapture()->frame().viewCount==2,"Restoring Original restores weather and mirror");
     }
     log<<"PASS "<<checks<<" checks\n";return 0;
 }

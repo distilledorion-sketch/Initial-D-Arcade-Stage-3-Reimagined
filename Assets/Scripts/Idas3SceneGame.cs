@@ -1129,7 +1129,7 @@ public sealed class Idas3SceneGame : MonoBehaviour
         failure = message;
         failureTitle = ready ? "The game stopped" : "The game could not start";
         failureReport = "Initial D error report\n" + DateTime.UtcNow.ToString("u") +
-            "\nVersion: " + Application.version + "\nPlatform: " + Application.platform +
+            "\nVersion: " + Idas3CommunityTimes.ShownVersion + " (" + Application.version + ")" + "\nPlatform: " + Application.platform +
             "\nSystem: " + SystemInfo.operatingSystem + "\nGraphics: " + SystemInfo.graphicsDeviceName +
             " / " + SystemInfo.graphicsDeviceType + "\nStage: " + stage +
             "\nGame data: " + Application.dataPath + "\n\n" + message;

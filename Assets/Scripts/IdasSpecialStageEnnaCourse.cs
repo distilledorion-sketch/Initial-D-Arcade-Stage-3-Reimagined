@@ -51,6 +51,7 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
     Idas3SceneGame host;bool loaded,visible;int samples=-1;
     public bool Loaded=>loaded;
     bool diagnosticTiming;
+    readonly Idas3ImportedDraw quick=new Idas3ImportedDraw();
     internal double DiagnosticUpdateMs {get;private set;}
     internal int RetainedMeshCount=>meshes.Count;
     internal int RetainedMaterialCount=>materials.Count;
@@ -75,7 +76,9 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
         if(active&&(!loaded||LoadedCourseId!=CourseId(flags))){
             try{ClearScenery();Load(CourseId(flags));}catch(Exception e){Debug.LogException(e);enabled=false;Application.Quit(1);return;}
         }
-        if(active!=visible){foreach(Transform child in transform)child.gameObject.SetActive(active);visible=active;visibilityLast=-1;}
+        if(quick.Asleep&&!quick.Active)quick.Release(); // Quick drawing stopped: Unity's renderers take over again.
+        if(active!=visible){foreach(Transform child in transform)child.gameObject.SetActive(active);visible=active;visibilityLast=-1;quick.AllChanged();}
+        if(!active)quick.Hide();
         if(!active){
             // Preserve menus/results, but do not retain an entire hidden track
             // while the original or Stage 8/Zero scenery owns another race.
@@ -86,8 +89,8 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
         int direction=(flags&32768u)!=0?1:0;
         int weather=(flags&131072u)!=0?1:0;
         for(int i=0;i<2;++i){
-            if(gates[i].activeSelf!=(i==direction))gates[i].SetActive(i==direction);
-            if(skies[i].activeSelf!=(i==weather))skies[i].SetActive(i==weather);
+            if(gates[i].activeSelf!=(i==direction)){gates[i].SetActive(i==direction);quick.AllChanged();}
+            if(skies[i].activeSelf!=(i==weather)){skies[i].SetActive(i==weather);quick.AllChanged();}
         }
         if(appliedWeather!=weather){
             var light=weatherLighting[weather];
@@ -96,10 +99,18 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
                 material.SetVector("_ImportedFogColor",Vec(light.fogColor));
                 material.SetVector("_ImportedFogRange",new Vector4(light.fogStart,light.fogEnd,0,0));
             }
-            appliedWeather=weather;
+            appliedWeather=weather;quick.LooksChanged();
         }
+        UpdateCoverage();
+        if(Idas3ImportedDraw.Available&&!quick.Active&&!quick.Refused){
+            if(!quick.HasItems)foreach(var renderer in GetComponentsInChildren<MeshRenderer>(true))quick.Add(renderer,Idas3ImportedDraw.Mode.Still);
+            quick.Take(meshes,materials,null,null);
+        }
+        if(quick.Active)quick.Show(true,Vector3.zero);
+    }
+    void UpdateCoverage(){
         if(samples==QualitySettings.antiAliasing)return;
-        samples=QualitySettings.antiAliasing;
+        samples=QualitySettings.antiAliasing;quick.LooksChanged();
         foreach(var material in materials){bool coverage=material.GetFloat("_ImportedSky")==0&&samples>1;material.SetFloat("_ImportedCoverage",coverage?1:0);material.SetFloat("_AlphaToMask",coverage?1:0);}
     }
     static void Require(bool value,string message){if(!value)throw new InvalidDataException(message);}
@@ -116,7 +127,7 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
         foreach(var entry in scenerySections){
             int first=entry.section.firstNode,last=entry.section.lastNode;
             bool show=node>=first&&node<=last;
-            if(entry.model.activeSelf!=show)entry.model.SetActive(show);
+            if(entry.model.activeSelf!=show){entry.model.SetActive(show);quick.AllChanged();}
             if(node<first)visibilityLast=Math.Min(visibilityLast,first-1);
             else if(node>last)visibilityFirst=Math.Max(visibilityFirst,last+1);
             else{visibilityFirst=Math.Max(visibilityFirst,first);visibilityLast=Math.Min(visibilityLast,last);}
@@ -311,6 +322,7 @@ public sealed class IdasSpecialStageEnnaCourse : MonoBehaviour
         foreach(var entry in scenerySections)Require(entry.model.activeSelf==(sceneryNode>=entry.section.firstNode&&sceneryNode<=entry.section.lastNode),"Wrong Special Stage scenery visibility");
     }
     void ClearScenery(){
+        quick.Clear();
         for(int i=transform.childCount-1;i>=0;--i){
             var child=transform.GetChild(i);child.gameObject.SetActive(false);
             child.SetParent(null,false);Destroy(child.gameObject);

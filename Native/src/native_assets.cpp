@@ -183,6 +183,17 @@ void NativeTextureBank::replaceImage(std::uint32_t index,NativeImage image){
     unityUiForgetTexture(image);
     current=std::move(image);
 }
+void NativeTextureBank::fitExtra(std::vector<NativeImage> extra){
+    for(std::size_t i=ownSize();i<images.size();++i)unityUiForgetTexture(images[i]);
+    images.resize(ownSize());extraCount=extra.size();
+    for(auto& image:extra)images.push_back(std::move(image));
+    for(const auto& image:images)unityUiForgetTexture(image); // The bank may have moved.
+}
+std::size_t NativeTextureBank::count(const std::filesystem::path& path){
+    Reader reader(localizedUiAssetPath(path));std::array<char,8>magic{};reader.bytes(magic.data(),8);
+    if(magic!=std::array<char,8>{'I','D','A','S','3','T','1',0}||reader.u32()!=1)throw std::runtime_error("Unsupported native texture format");
+    return reader.u32();
+}
 NativeTextureBank NativeTextureBank::load(const std::filesystem::path& path){
     const auto selected=localizedUiAssetPath(path);
     Reader reader(selected);std::array<char,8>magic{};reader.bytes(magic.data(),8);

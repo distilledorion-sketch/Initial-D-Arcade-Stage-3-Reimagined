@@ -11,6 +11,7 @@ namespace {
 constexpr float f(std::uint32_t word){return std::bit_cast<float>(word);}
 constexpr std::array<std::uint32_t,31> extraPictures{47,50,59,65,41,53,63,51,49,46,54,61,56,62,58,61,48,0xffffffff,43,60,64,55,57,66,52,56,44,45,49,62,42};
 }
+int OriginalTuningUi::extraPicture(std::uint32_t index){return index<extraPictures.size()?std::int32_t(extraPictures[index]):-1;}
 OriginalTuningUi OriginalTuningUi::load(const std::filesystem::path& root){
     OriginalTuningUi out;const auto base=root/"data/original_assets";
     const std::array<std::filesystem::path,4> paths{base/"menus/v3/v3sS07tune",base/"tuning/v3sK12shop",base/"menus/v3/v3sS00common",base/"tuning/v3sK17continue"};

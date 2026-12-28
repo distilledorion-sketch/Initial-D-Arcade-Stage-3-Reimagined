@@ -9,6 +9,24 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+STEPS = """INSTALL INITIAL D ARCADE STAGE 3 REIMAGINED
+
+1. Extract this whole ZIP to a folder of its own (not into the game's folder).
+2. Open "Install Initial D Arcade Stage 3 Reimagined.exe".
+3. Choose where the game goes: any folder for a new game, or your existing
+   game folder to update it. Your saves and settings are kept.
+4. Choose your disc files when asked. All questions come at the start:
+   - Arcade Stage 3, one of these pairs:
+       English:        GDS-0033 .chd with 317-0384-COM.pic (or initdv3e.zip)
+       Japanese Rev C: GDS-0032C .chd with 317-0379-jpn.pic (or initdv3j.zip)
+   - Optional: your Special Stage disc (PlayStation 2) for Story mode and
+     four extra roads. You can also add it later.
+5. Leave the setup window open. It shows every step, how far along it is and
+   about how long is left. The game's files are made from your own discs, which
+   takes several minutes, only once. After that the game starts right away.
+
+You can use your PC meanwhile. Nothing is downloaded.
+"""
 
 
 def digest(file):
@@ -35,9 +53,9 @@ def build(core, output):
                                ("HelperSha", digest(helper)))) + "}\n")
         setup = work / "Install Initial D Arcade Stage 3 Reimagined.exe"
         compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-        subprocess.run([compiler, "/nologo", "/optimize+", "/out:" + str(setup),
+        subprocess.run([compiler, "/nologo", "/target:winexe", "/win32icon:" + str(HERE / "Reimagined.ico"), "/optimize+", "/out:" + str(setup),
                         "/r:System.Windows.Forms.dll", "/r:System.IO.Compression.dll",
-                        "/r:System.IO.Compression.FileSystem.dll", identity, HERE / "StandaloneInstall.cs",
+                        "/r:System.IO.Compression.FileSystem.dll", identity, HERE / "StandaloneInstall.cs", HERE / "SetupWindow.cs",
                         ROOT / "Assets/Scripts/Idas3UpdateStaging.cs", ROOT / "Assets/Scripts/Idas3UpdatePaths.cs"],
                        check=True)
         with zipfile.ZipFile(work / "setup.zip", "x", zipfile.ZIP_DEFLATED) as package:
@@ -46,7 +64,7 @@ def build(core, output):
             package.write(setup, setup.name)
             package.writestr(setup.name + ".config", '<configuration><runtime><AppContextSwitchOverrides value="Switch.System.IO.UseLegacyPathHandling=false;Switch.System.IO.BlockLongPaths=false"/></runtime></configuration>')
             package.writestr("Install Initial D.cmd", '@echo off\r\n"%~dp0Install Initial D Arcade Stage 3 Reimagined.exe" %*\r\n')
-            package.writestr("README.txt", "Extract this entire setup ZIP outside the game folder. Open Install Initial D Arcade Stage 3 Reimagined.exe and select your existing game folder, or choose an empty folder for a fresh install.\r\nKeep the full Windows game ZIP beside Setup. The game and conversion tools are included. Setup reuses verified files when updating. For disc extraction, choose either the English GDS-0033 CHD and 317-0384-COM.pic (or initdv3e.zip), or the Japanese Rev C GDS-0032C CHD and 317-0379-jpn.pic (or initdv3j.zip). One matching pair is sufficient.\r\n")
+            package.writestr("README.txt", STEPS.replace("\n", "\r\n"))
         with zipfile.ZipFile(work / "setup.zip") as package:
             if package.testzip():
                 raise ValueError("Setup archive verification failed.")

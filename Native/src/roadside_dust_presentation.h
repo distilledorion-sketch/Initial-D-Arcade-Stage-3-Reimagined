@@ -32,14 +32,14 @@ public:
         });
     }
     unsigned append(Mesh& mesh,Vec3 eye,Vec3 target,Vec3 cameraUp,float fieldOfView,
-            float aspect,unsigned textureBase,unsigned viewMask,float viewportHeight=480.f)const{
-        return appendSystem(system_,mesh,eye,target,cameraUp,fieldOfView,aspect,textureBase,viewMask,viewportHeight);
+            float aspect,unsigned textureBase,unsigned viewMask,float viewportHeight=480.f,float authoredFieldOfView=0)const{
+        return appendSystem(system_,mesh,eye,target,cameraUp,fieldOfView,aspect,textureBase,viewMask,viewportHeight,authoredFieldOfView);
     }
     // Both recovered controllers use the same authored density grid and
     // display path. Rendering observes their state without advancing it.
     template<class SmokeSystem> unsigned appendSystem(const SmokeSystem& system,
             Mesh& mesh,Vec3 eye,Vec3 target,Vec3 cameraUp,float fieldOfView,
-            float aspect,unsigned textureBase,unsigned viewMask,float viewportHeight=480.f)const{
+            float aspect,unsigned textureBase,unsigned viewMask,float viewportHeight=480.f,float authoredFieldOfView=0)const{
         if(!loaded()||system.order().empty())return 0;
         if(!std::isfinite(fieldOfView)||fieldOfView<=0||fieldOfView>=pi||
            !std::isfinite(aspect)||aspect<=0||!std::isfinite(viewportHeight)||viewportHeight<=0)
@@ -53,7 +53,14 @@ public:
            rightAxis.z,up.z,-forwardAxis.z,0,-dot(rightAxis,eye),-dot(up,eye),dot(forwardAxis,eye),1};
         const auto phase=std::uint16_t(std::lround(double(fieldOfView)*65536.0/(2.0*double(pi))));
         const auto view=original::originalSmokeView(worldToView,phase,viewportHeight,aspect);
-        const float focal=view.focalScale();
+        // The player's lens setting only changes how much of the scene is seen.
+        // The source density, size limit and picture edges belong to the
+        // arcade's own lens; the wide one thinned and cropped clouds to nothing.
+        float focal=view.focalScale(),widen=1;
+        if(authoredFieldOfView>0&&authoredFieldOfView!=fieldOfView){
+            focal=original::originalDialogTangent(std::uint16_t(std::lround(double(authoredFieldOfView)*65536.0/(2.0*double(pi))))>>1)*viewportHeight;
+            widen=view.focalScale()/focal;
+        }
         unsigned submitted=0;
         std::vector<original::OriginalSmokeDisplayParticle> particles;particles.reserve(system.particleCapacity);
         for(auto index:system.order()){
@@ -66,7 +73,7 @@ public:
                     return original::originalSmokeFootprintDepth(cloud.footprint,worldToView,
                         original::OriginalRoadsideDustOwner::dimensions[0],original::OriginalRoadsideDustOwner::dimensions[2],
                         cloud.effect,minZ,maxZ).depth;
-                },240.f*aspect);
+                },240.f*aspect*widen,240.f*widen);
             if(!display.visible)continue;
             auto draw=original::prepareOriginalSmokeMesh(source_,mapping_,display,focal,cloud.color);
             NativeModel model;model.chunks.push_back(std::move(draw.chunk));

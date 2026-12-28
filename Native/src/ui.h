@@ -8,6 +8,7 @@
 #include "original_results.h"
 #include "original_battle_hud.h"
 #include "original_battle_names.h"
+#include "story_hud.h"
 #include "host_platform.h"
 #if defined(IDAS3_PORTABLE_SCENE)
 #include "menu_font.h"
@@ -46,9 +47,12 @@ struct UiState {
     bool rearView=false;
     std::int32_t displayedRemaining6000=0;
     bool useDisplayedRemaining=false;
+    bool noTimeLimit=false;
+    int tachDial=-1; // A story car's own dial; -1: the saved car's.
     bool battle=false,battleWon=false;
-    std::uint32_t battleEnemy=0,battleProfileMode=0,battleRivalCar=0;
+    std::uint32_t battleEnemy=0,battleProfileMode=0,battleRivalCar=0;bool battleNameless=false;const NativeImage* battleFace=nullptr;/* Story: the disc's own window in the portrait's place. */ // A rival the arcade has no name or face for.
     std::int32_t battleHudFrame=0;
+    const StoryHud* storyHud=nullptr;StoryHudState story; // Special Stage's own display in the story's races, in place of the arcade's.
     unsigned hudIntroFrame=240; // Source race-owner age; replay/diagnostic default is settled.
     float battleAdvantage=0,battleRivalPositionFraction=0;
     int carProfile=0;
@@ -76,8 +80,9 @@ public:
     void setMapSize(int size){mapSize_=size>=0&&size<=2?size:0;}
     void setLightsOffAdvantage(bool hide){hideLightsOffAdvantage_=hide;}
     void setMapDisplay(int display){mapDisplay_=display>=0&&display<=2?display:0;}
-    void resetWaterCup(){waterCup_.reset();}
-    void advanceWaterCup(float movement,const std::array<std::uint32_t,5>& cues){waterCup_.advance(movement,cues);}
+    void prepareMap(std::string_view course){navigation_.find(course);} // Drawn on a loading screen, not on the first frame of the race.
+    void resetWaterCup(){waterCup_.reset();storyWater_={};}
+    void advanceWaterCup(float movement,const std::array<std::uint32_t,5>& cues){waterCup_.advance(movement,cues);storyWater_.advance(movement*60.f,cues);}
     void setMapZoom(int zoom){mapZoom_=zoom>=0&&zoom<=2?zoom:2;}
     const std::uint32_t* paint(const UiState& s);
     const std::uint32_t* paintResult(const OriginalBattleResultsState&,
@@ -128,7 +133,7 @@ private:
     // only while inside that window.
     void map(const Course& course,float x,float y,float w,float h,
         const VehicleState& player,const VehicleState* rival,int cardNavigation=0,
-        bool night=false,float progress=-1,float rivalProgress=-1);
+        bool night=false,float progress=-1,float rivalProgress=-1,const StoryHud* disc=nullptr); // disc: its cup, when the cup is chosen; the map stays the arcade's.
     // The whole authored route, for the course-selection panel.
     void routePreview(const Course& course,float x,float y,float w,float h);
     // The map field is see-through in the cabinet artwork, so it writes its
@@ -142,7 +147,7 @@ private:
     // flatten the map's see-through field. The map owns its own alpha, so it
     // records its frame and that pass leaves it alone.
     int mapSize_=0,mapZoom_=2,mapDisplay_=0;
-    OriginalWaterCup waterCup_;
+    OriginalWaterCup waterCup_;StoryWater storyWater_;
     OriginalWaterCupArtwork waterCupArtwork_;
     OriginalNavigation navigation_;
     int mapX0_=0,mapY0_=0,mapX1_=0,mapY1_=0;

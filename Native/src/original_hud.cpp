@@ -132,11 +132,11 @@ void OriginalRaceHud::buildDrawList(const OriginalHudState& s,std::vector<Origin
         // 8DB8..8EF8: original TIME/TOTAL TIME/SECTION TIME labels, colored
         // backing strips and authored row labels. Preserve submission order.
         auto m=identity;original::translateOriginalMatrix(m,{-s.slide208,lit(0xbc23d70a),0});
-        polygon(136,m);polygon(123,m);if(!s.simpleTime)polygon(101,m);
+        polygon(136,m);if(!s.noLimit)polygon(123,m);if(!s.simpleTime)polygon(101,m);
         m=identity;original::translateOriginalMatrix(m,{-s.slide208,lit(0xbca3d70a),0});
         if(!s.simpleTime)for(unsigned i=0;i<s.sectionCapacity;i++)polygon(87+i,m);
         m=identity;original::translateOriginalMatrix(m,{-s.slide212,lit(0x80000000),0});
-        polygon(remaining<=5?135:134,m);polygon(137,m);if(!s.simpleTime)polygon(92,m);
+        if(!s.noLimit)polygon(remaining<=5?135:134,m);polygon(137,m);if(!s.simpleTime)polygon(92,m);
         // 8F10..9510: cumulative records are converted to section durations
         // by065DF0..065E32. Future rows keep the original -1 sentinel.
         m=identity;std::uint32_t previous=0;
@@ -158,7 +158,7 @@ void OriginalRaceHud::buildDrawList(const OriginalHudState& s,std::vector<Origin
         original::translateOriginalMatrix(m,{s.alternateLayout?lit(0x3ecccccd):lit(0x3e75c28f),s.alternateLayout?lit(0xbeae147b):lit(0xbf75c28f),0});
         timeDigits(m,s.elapsedTicks6000);
     }
-    if(panel){
+    if(panel&&!s.noLimit){
         // 98B0..9A7A,1569A0: cap99, suppress leading0, center single digit,
         // select orange warning glyphs only for0..5. Imported courses can opt
         // into three digits using these same glyphs. No host font rendering.

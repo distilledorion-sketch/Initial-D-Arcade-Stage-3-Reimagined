@@ -1,4 +1,5 @@
 #include "original_tuning_preview.h"
+#include "shared_rims.h"
 #include "car_catalog.h"
 #include <cmath>
 #include <stdexcept>
@@ -53,11 +54,20 @@ void OriginalTuningPreviewPresentation::load(const std::filesystem::path& root,c
     //XF does not rotate this light when078720 submits it through053480.
     const auto incoming=originalTuningPreviewIncomingLight();
     lighting.parameters={{-incoming[0],-incoming[1],-incoming[2]},{.7f,.7f,.7f},76.f/255.f,2.f};
+    root_=root;shownParts_={};
     state_={};if(passwordScreen_)state_.angle=0;visible_=state_;rebuild();advanceOriginalCarHeadlights(input_);++textureRevision_;meshDirty_=true;
 }
 void OriginalTuningPreviewPresentation::rebuild(){
     if(!materials_)throw std::logic_error("Original tuning preview has not loaded");
     materials_->rebuild(input_.appearance,weather_);car_=materials_->apply(baseCar_);
+    const auto borrowed=sharedParts(input_.appearance);
+    context_.semanticChunks=materials_->semanticChunks();context_.carChunkCount=materials_->chunks().size();
+    if(!(borrowed==shownParts_)){fitSharedTextures(carTextures_,root_,borrowed);shownParts_=borrowed;++textureRevision_;}
+    if(borrowed){
+        const auto parts=SharedPartModels::load(root_,input_.appearance,weather_);
+        parts.append(car_,input_.appearance.car,context_.semanticChunks,unsigned(carTextures_.ownSize()));
+        parts.place(context_.semanticChunks,context_.carChunkCount);
+    }
     //026CBC finds the texture handle in the last GMP of semantic140.
     //029DA0(selector3) replaces that secondary layer's image with the source
     //128x128 menu environment. Copied secondary models retain that binding.
@@ -106,10 +116,10 @@ bool OriginalTuningPreviewPresentation::upload(Renderer& renderer)const{
 const Mesh& OriginalTuningPreviewPresentation::mesh(){
     if(!meshDirty_)return mesh_;
     mesh_.vertices.clear();mesh_.ranges.clear();const auto scene=originalTuningPreviewScene(carId_,visible_.angle,trig_,passwordScreen_?3u:continueScreen_?2u:timeAttackRanking_?1u:0u);
-    mesh_.originalCar(ground_,instance(0,scene.background),{},0,0);
+    if(ownRoom)mesh_.originalCar(ground_,instance(0,scene.background),{},0,0);
     mesh_.originalCar(ground_,instance(3,scene.shadow),{},0,0);
     const unsigned carBase=unsigned(groundTextures_.size()),plateBase=carBase+unsigned(carTextures_.size());
-    for(unsigned pass=0;pass<2;++pass){
+    for(unsigned pass=0;pass<(ownRoom?2u:1u);++pass){
         Mesh carMesh;context_.current=pass?scene.reflection:scene.car;
         const auto frame=originalCarRenderFrame(originalCarAssemblyPose(input_,parts_),context_,trig_);
         for(const auto& draw:frame.items)if(draw.isGeometry()){

@@ -27,10 +27,11 @@ template<class SelectDepth> inline OriginalSmokeDisplay projectOriginalSmokeDisp
         std::span<OriginalSmokeDisplayParticle> particles,const OriginalSmokeParameters& parameters,
         float focalScale,float gain,unsigned gridWidth,unsigned gridHeight,
         std::span<const std::uint16_t> kernel,unsigned kernelWidth,unsigned kernelHeight,
-        SelectDepth&& selectDepth,float clipHalfWidth=320.f){
+        SelectDepth&& selectDepth,float clipHalfWidth=320.f,float clipHalfHeight=240.f){
     if(gridWidth<2||gridHeight<2||gridWidth>32||gridHeight>32||!kernelWidth||!kernelHeight||
        kernel.size()!=std::size_t(kernelWidth)*kernelHeight||!std::isfinite(focalScale)||focalScale<=0||
-       !std::isfinite(clipHalfWidth)||clipHalfWidth<=0)
+       !std::isfinite(clipHalfWidth)||clipHalfWidth<=0||
+       !std::isfinite(clipHalfHeight)||clipHalfHeight<=0)
         throw std::invalid_argument("Original smoke display dimensions/projection");
     OriginalSmokeDisplay out;
     out.left=out.bottom=out.minZ=std::numeric_limits<float>::max();
@@ -55,7 +56,7 @@ template<class SelectDepth> inline OriginalSmokeDisplay projectOriginalSmokeDisp
     // Source default:640x480. The host can explicitly widen the horizontal
     // plane with its viewport, without altering the original4/3 path.
     out.right=(std::min)(out.right,clipHalfWidth);out.left=(std::max)(out.left,-clipHalfWidth);
-    out.top=(std::min)(out.top,240.f);out.bottom=(std::max)(out.bottom,-240.f);
+    out.top=(std::min)(out.top,clipHalfHeight);out.bottom=(std::max)(out.bottom,-clipHalfHeight);
     out.width=out.right-out.left;out.height=out.top-out.bottom;
     const float stepX=out.width*(1.f/float(gridWidth-1));
     const float stepY=(1.f/float(gridHeight-1))*out.height;

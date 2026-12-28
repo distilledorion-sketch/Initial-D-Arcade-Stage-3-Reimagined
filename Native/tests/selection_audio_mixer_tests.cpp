@@ -32,7 +32,6 @@ struct Reference : OriginalMusicPlayback {
     }
     std::array<short,2> render(bool enabled=true,bool menu=true,std::array<float,2> stream={}){
         OriginalIcsMixFrame pcm{};if(menu)pcm=renderFrame();
-        if(statistics().cue==int(OriginalSelectionMusicCue::Select))pcm.effects.fill(0);
         const auto wet=dsp.render(pcm.effects).wet;
         if(wet[0]||wet[1]){++wetFrames;if(!playing())++tailFrames;}
         std::array<short,2> out{};
@@ -217,7 +216,7 @@ int main(int argc,char**argv){try{
     const double beforeSelect=audio.dspInputEnergy;
     play(audio,reference,manager,OriginalSelectionMusicCue::Select);
     compare(audio,reference,7*44100); // Includes the left/right parts that enter at 6.33 seconds.
-    require(audio.dspInputEnergy==beforeSelect,"Mode Select music added an effects send");
+    require(audio.dspInputEnergy>beforeSelect,"Mode Select music lost its authored effects send");
     require(nonzero>1000,"Both-bank comparison never reached audible source notes");
     play(audio,reference,manager,OriginalSelectionMusicCue::Type);
     compare(audio,reference,7*44100);

@@ -1,6 +1,7 @@
 #pragma once
 #include "original_headlight_projection.h"
 #include <algorithm>
+#include <fstream>
 #include <cmath>
 #include <stdexcept>
 
@@ -33,10 +34,12 @@ public:
             // A valid sample can cross the road's 0x8000 shading boundary.
             // Keep the current tint; changing it need not snap the geometry.
             // Missing road samples already invalidate the pair at publication.
-            if(a.u!=b.u||a.v!=b.v||
+            // Beside the road's edge the picture moves along with the point.
+            if(std::abs(a.u-b.u)>.3f||std::abs(a.v-b.v)>.1f||
                !(dot(delta,delta)<=4.f&&std::abs(delta.y)<=.5f))return current;
             output[i]=b;
             output[i].position=alpha==0.f?a.position:lerp(a.position,b.position,alpha);
+            output[i].u=a.u+(b.u-a.u)*alpha;output[i].v=a.v+(b.v-a.v)*alpha;
         }
         return scratch_;
     }
@@ -55,6 +58,7 @@ public:
     }
     bool loaded()const{return loaded_;}
     bool enabled()const{return enabled_;}
+    void evenLight(bool on){projection_.evenLight=on;}
     void request(bool on,const original::OriginalCollisionData& collision,
                  const original::OriginalCollisionQuery& bodyQuery,
                  const std::array<float,3>& actorPosition){
@@ -85,6 +89,15 @@ public:
             if(!hit)complete_=false; // A miss can also skip the rest of its row.
             return hit;
         });
+#if defined(IDAS3_RIM_PREVIEW)||defined(IDAS3_STORY_TEST)
+        if(const char* file=std::getenv("HEADLIGHT_LOG")){std::ofstream o(file,std::ios::app);o<<projection_.leavesRoad()<<" "<<this;for(const auto& r:projection_.records())o<<" ("<<std::bit_cast<float>(r[1])-matrix[12]<<','<<std::bit_cast<float>(r[2])-matrix[13]<<','<<std::bit_cast<float>(r[3])-matrix[14]<<' '<<(r[6]&255)<<')';o<<"\n";}
+        if(std::getenv("HEADLIGHT_OLD"))return;
+#endif
+        if(projection_.leavesRoad())complete_=projection_.endAtRoadEdge(matrix,[&](auto& query){
+            return original::queryOriginalCollisionSurface(collision,query,trace_,surface_);});
+#if defined(IDAS3_RIM_PREVIEW)||defined(IDAS3_STORY_TEST)
+        if(const char* file=std::getenv("HEADLIGHT_LOG")){std::ofstream o(file,std::ios::app);o<<"U "<<this<<" "<<complete_;for(const auto& r:projection_.records())o<<" "<<std::bit_cast<float>(r[1])<<","<<std::bit_cast<float>(r[2])<<","<<std::bit_cast<float>(r[3])<<","<<(r[6]>>16&255);o<<"\n";}
+#endif
     }
     const NativeModel& renderModel(float alpha){return interpolation_.sample(projection_.model(),alpha);}
     const NativeModel& model()const{return projection_.model();}

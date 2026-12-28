@@ -18,7 +18,7 @@ from build_portable_launcher import LAUNCHER_NAME, build as build_launcher
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-TOOLS = {"chdman.exe", "idas3_game_file_setup.exe", "fsca-table.h"}
+TOOLS = {"chdman.exe", "pack_native_assets.exe", "idas3_game_file_setup.exe", "fsca-table.h"}
 PLAYER_CONTENT = {"D3D12", "InitialDUnity_Data", "MonoBleedingEdge", "dstorage.dll",
                   "dstoragecore.dll", "InitialDUnity.exe", "UnityPlayer.dll", "UnityCrashHandler64.exe"}
 
@@ -123,6 +123,16 @@ def package(args):
         z.writestr("setup/japanese-artwork-checks.json", json.dumps(disc_language.reference(reference / "localization/ja")))
         z.write(HERE / "disc_language.py", "setup/disc_language.py")
         z.write(HERE / "disc_japan.py", "setup/disc_japan.py")
+        # Story mode and four roads are made from the player's own Special Stage disc.
+        for name in ("disc_added.py", "progress.json"):
+            z.write(HERE / name, "setup/" + name)
+        for p in sorted((HERE / "special_stage").rglob("*")):
+            if p.is_file() and p.suffix in (".py", ".json", ".png"):
+                z.write(p, "setup/" + p.relative_to(HERE).as_posix())
+        for p in sorted((args.vendor / "PIL").iterdir()):
+            if p.is_file() and (p.suffix == ".py" or re.fullmatch(r"_imaging(math)?\.cp313-win_amd64\.pyd", p.name)):
+                z.write(p, "setup/vendor/PIL/" + p.name)
+        z.write(next(args.vendor.glob("pillow-*.dist-info/licenses/LICENSE")), "setup/licenses/Pillow.txt")
         patterns = ["original_audio/*/*.idms", "original_models/courses/*/*.idasobjects",
                     "original_models/courses/*/*.idasbillboards", "original_models/courses/*/*.idaslamps",
                     "original_assets/rival_dialog/dialog.idasdialog", "original_assets/rival_dialog/bunta.idasdialog"]

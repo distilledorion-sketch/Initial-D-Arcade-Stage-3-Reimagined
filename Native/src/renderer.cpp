@@ -376,6 +376,7 @@ bool Renderer::loadTextures(const NativeTextureBank& bank,bool append){
     if(!capturedScene){error="Renderer is not initialized";return false;}
     try{capturedScene->loadTextures(bank,append);return true;}catch(const std::exception& e){error=e.what();return false;}
 }
+bool Renderer::updateTexture(std::uint32_t index,const NativeImage& image){return capturedScene&&capturedScene->updateTexture(index,image.argb);}
 bool Renderer::draw(const Mesh& mesh,Vec3 eye,Vec3 look,bool night,bool wet,const std::uint32_t* overlay,bool behind,const OriginalShowroomLighting* showroom,const OriginalRearViewFrame* rear,std::span<const OverlayPass> foreground){
     if(!capturedScene){error="Renderer is not initialized";return false;}
     try{capturedScene->capture(*this,mesh,eye,look,night,wet,overlay,behind,showroom,rear,foreground);return true;}catch(const std::exception& e){error=e.what();return false;}
@@ -693,6 +694,13 @@ bool Renderer::loadTextures(const NativeTextureBank& bank,bool append){
         context->GenerateMips(view.Get());next.push_back(std::move(view));
     }if(!submitCommands())return false;
     if(append){for(auto& texture:next)modelTextures.push_back(std::move(texture));}else modelTextures=std::move(next);return true;
+}
+bool Renderer::updateTexture(std::uint32_t index,const NativeImage& image){
+    if(capturedScene)return capturedScene->updateTexture(index,image.argb);
+    if(!context||index>=modelTextures.size())return false;
+    Ptr<ID3D11Resource> resource;modelTextures[index]->GetResource(&resource);
+    context->UpdateSubresource(resource.Get(),0,nullptr,image.argb.data(),image.width*4,0);
+    context->GenerateMips(modelTextures[index].Get());return true;
 }
 bool Renderer::resize(int w,int h){
     if(capturedScene){if(w<=0||h<=0||w>8192||h>8192){error="Invalid scene output dimensions";return false;}width=w;height=h;return true;}

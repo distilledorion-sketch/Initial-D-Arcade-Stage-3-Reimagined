@@ -162,7 +162,7 @@ void publish(UnityRuntime& r,int eventId){
     if(app.sourceCabinetStartReserved())s.flags|=0x20000000u; // source card owner reserves logical Start; Escape/Pause remain host controls.
     if(app.sourceCabinetStartReserved()||(!app.originalOfflineCabinetContext()&&!app.menu&&!app.multiplayer.active&&!app.bunta&&!app.replayPlaybackActive&&app.battleProfile.byte(1189)==1))
         s.flags|=134217728u; // Saved Data: Start + View Change may retire this offline race.
-    if(app.importedCourse)s.flags|=importedCourseDefinition(app.importedCourse->id).sceneFlags|16384u|(app.reverse?32768u:0u)|(app.night?65536u:0u)|(app.wet?131072u:0u);
+    if(app.importedCourse)s.flags|=importedCourseDefinition(app.importedCourse->id).sceneFlags|16384u|(app.reverse?32768u:0u)|(app.night?65536u:0u)|(app.rainNow()?131072u:0u);
     s.speedMetresPerSecond=app.vehicle.speed;s.rpm=app.vehicle.rpm;
     s.reserved=r.sceneMode?1u:0u;
     if(r.sceneMode){s.textureGeneration=0;r.texture=nullptr;return;}
@@ -576,7 +576,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneModeFlowValue(int field){
     case 23:return a.fullTuneActive;case 24:return int(a.resultVisit.tuning.kind);
     case 25:return int(a.battleProfile.u(72));case 26:return int(a.resultVisit.child.phase);
     case 27:return a.frontend.inputReady();case 28:return a.activeSaveSlot;case 29:return a.fullTuneSelecting;
-    case 42:return a.frontend.saveActionsOpen;
+    case 42:return 0; // The save actions menu is gone.
     case 43:return a.frontend.car;
     case 44:return a.frontend.make;
     case 45:return a.activeSaveSlot>=0?int(a.saveSlots.at(unsigned(a.activeSaveSlot)).car):-1;
@@ -584,7 +584,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneModeFlowValue(int field){
     case 47:return int(a.frontend.battleProfile.byte(164));
     case 48:return saveChangeNameIntact(a.frontend.battleProfile);
     case 49:return a.frontend.changingSavedCar&&a.frontend.stage==FrontendStage::TuningCourse;
-    case 50:return a.frontend.saveActionSelected;
+    case 50:return 0;
     case 51:return a.frontend.automatic;
     case 52:return a.frontend.saveDeleteOpen;
     case 53:return a.frontend.saveDeleteSelected;
@@ -859,6 +859,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3ReplayAppearance(const uint32_t* va
         for(unsigned i=2;i<7;++i)if(values[i]>221)throw std::invalid_argument("Invalid replay name");
         auto& a=*r.app;
         for(unsigned i=0;i<12;++i)a.frontend.battleProfile.setu(replayProfileOffsets[i],values[i]);
+        original::restoreRecordedProfile(a.frontend.battleProfile);
         a.frontend.battleProfile.setu(16,unsigned(a.frontend.car));a.frontend.driverProfileLoaded();a.loadedCar=-1;
         // ReplayStart only knows the model. Rebuild its isolated race with the
         // recorded tuning too, so transmission parameters, tach range and
@@ -934,11 +935,12 @@ int IDAS3_UNITY_CALL Idas3ReplayOpponentStart(int car,int enemy,const uint32_t* 
         if(enemy>=0)a.loadRivalCar(unsigned(car),unsigned(enemy));
         else{
             if(values[0]>1||values[1]>=original::carPaintCount||values[7]>5)throw std::invalid_argument("Invalid opponent appearance");
-            auto profile=original::makeOriginalFreshBattleProfile();for(unsigned i=0;i<12;++i)profile.setu(replayProfileOffsets[i],values[i]);profile.setu(16,unsigned(car));
+            auto profile=original::makeOriginalFreshBattleProfile();for(unsigned i=0;i<12;++i)profile.setu(replayProfileOffsets[i],values[i]);profile.setu(16,unsigned(car));original::restoreRecordedProfile(profile);
             a.replayRivalProfile=profile;
             const auto folder=std::string(originalCarFolders.at(unsigned(car)));
             a.rivalModel=NativeModel::load(a.root/"data/original_models"/folder/(folder+".idasmesh"));
             a.rivalTextures=NativeTextureBank::load(a.root/"data/original_assets/cars"/folder/"textures/textures.idastex");
+            original::fitSharedTextures(a.rivalTextures,a.root,original::sharedParts(profile));
             a.rivalPresentation=CarPresentation::loadPlayerProfile(a.root,profile);a.rivalPresentation.applyMaterials(a.rivalModel);
             a.rivalPlate=OriginalNumberPlate::load(a.root,unsigned(car));a.rivalPlate.setPlayerProfile(profile);a.loadedRivalCar=car;a.loadedRivalEnemy=-2;
             a.cacheRivalCameraBounds(a.rivalPresentation.profilePlateAssembly());
@@ -1042,7 +1044,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3ReplayAudio(double dt,int playing,i
         auto& a=*r.app;
         a.audio.setOutputGains({master,0,engine,effects,a.audio.outputGains().tires});
         const bool audible=playing&&a.replayDetailed;
-        if(reset){a.audio.resetRaceEffects();a.audio.selectOriginalEngine(a.root,a.frontend.battleProfile);idas3::resetUnityAudioOutput();}
+        if(reset){a.audio.resetRaceEffects();a.audio.selectOriginalEngine(a.root,a.engineSoundProfile());idas3::resetUnityAudioOutput();}
         if(!audible)idas3::resetUnityAudioOutput();
         original::OriginalEngineControlInput sample;
         sample.rpm=std::clamp(a.vehicle.rpm,0.f,30000.f);sample.throttle=std::clamp(a.vehicle.throttle,0.f,1.f);
@@ -1093,8 +1095,8 @@ int IDAS3_UNITY_CALL Idas3SceneSaveMenuPointer(float x,float y,int width,int hei
                 app.audio.playMenuCue(OriginalMenuCue::Confirm);
             return f.modsPickerOpen()?3:2;
         }
-        const auto selection=[&]{return std::array<int,8>{f.saveSelected,int(f.saveActionsOpen),f.saveActionSelected,
-            int(f.saveFileChosen),int(f.saveCarChangeRequested),int(f.saveDeleteOpen),f.saveDeleteSelected,f.saveDeleteRequested};};
+        const auto selection=[&]{return std::array<int,6>{f.saveSelected,int(f.confirmationInProgress()),
+            int(f.saveFileChosen),int(f.saveDeleteOpen),f.saveDeleteSelected,f.saveDeleteRequested};};
         const auto before=selection();
         if(click==2)f.hoverSaveMenu((x-left)*640.f/drawWidth,(y-top)*480.f/drawHeight);
         else if(click==1)f.clickSaveMenu((x-left)*640.f/drawWidth,(y-top)*480.f/drawHeight);
@@ -1485,6 +1487,7 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneHudCar(Idas3HudCarFrame* frame
         auto presentation=idas3::CarPresentation::loadPlayerProfile(root,profile);presentation.applyMaterials(model);
         r.hudCar={};r.hudCar.originalCar(model,presentation.pose({},false,false),{0,0,0},0);
         r.hudCarTextures=idas3::NativeTextureBank::load(root/"data/original_assets/cars"/folder/"textures/textures.idastex");
+        idas3::original::fitSharedTextures(r.hudCarTextures,root,idas3::original::sharedParts(profile));
         r.hudCarRanges.clear();for(const auto& range:r.hudCar.ranges)r.hudCarRanges.push_back({range.first,range.count,range.texture});
         r.hudCarImages.clear();for(unsigned i=0;i<r.hudCarTextures.size();++i){const auto& image=r.hudCarTextures.at(i);r.hudCarImages.push_back({image.width,image.height,image.argb.size(),image.argb.data()});}
         *frame={sizeof(*frame),unsigned(r.hudCar.vertices.size()),unsigned(r.hudCarRanges.size()),unsigned(r.hudCarImages.size()),r.hudCar.vertices.data(),r.hudCarRanges.data(),r.hudCarImages.data()};return 1;
@@ -1632,6 +1635,7 @@ int IDAS3_UNITY_CALL Idas3SceneGetHudTelemetry(Idas3HudTelemetry* out){
     const auto analog=app.presentedHudAnalog();
     out->gear=app.vehicle.gear;out->speedKmh=analog.speed*3.6f;out->rpm=analog.rpm;
     out->revLimit=app.originalHandling&&app.presentedSession().ready()?app.presentedSession().parameters().transmission.workingBase:app.config.redlineRpm;
+    if(app.storyRace()&&app.storyNow().revLimit)out->revLimit=float(app.storyNow().revLimit);
     out->throttle=std::clamp(app.vehicle.throttle,0.f,1.f);out->brake=std::clamp(app.vehicle.brake,0.f,1.f);
     if(app.race.phase==RacePhase::Running&&!app.replayPlaybackActive&&!app.multiplayerDisconnected()){
         if(app.hudDrift.drifting())out->flags|=8u;
@@ -1851,6 +1855,14 @@ IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneGetFrame(Idas3SceneFrame* dest
     auto& r=unityRuntime();
     if(!destination||destination->size!=sizeof(*destination)||!r.sceneMode||!r.app||!r.app->renderer.sceneCapture())return 0;
     *destination=r.app->renderer.sceneCapture()->frame();return 1;
+}
+// The one picture that is repainted while a race runs: the surroundings on the
+// cars' paint. Unity uploads it again whenever the revision changes.
+IDAS3_UNITY_EXPORT int IDAS3_UNITY_CALL Idas3SceneGetMovingTexture(uint32_t* index,uint64_t* revision,const uint32_t** argb){
+    auto& r=unityRuntime();
+    if(!index||!revision||!argb||!r.sceneMode||!r.app||!r.app->renderer.sceneCapture())return 0;
+    const auto& capture=*r.app->renderer.sceneCapture();if(!capture.movingPixels())return 0;
+    *index=capture.movingTexture();*revision=capture.movingRevision();*argb=capture.movingPixels();return 1;
 }
 const uint64_t* IDAS3_UNITY_CALL Idas3SceneGetGeometryIds(uint64_t generation,uint32_t rangeCount){
     auto& r=unityRuntime();

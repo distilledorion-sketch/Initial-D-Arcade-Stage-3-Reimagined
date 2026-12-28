@@ -11,6 +11,9 @@ struct OriginalCarAppearanceConfig {
     // Expanded player paints are separate from the source's three geometry
     // bits, so a new color cannot accidentally select different body parts.
     std::uint32_t customPaintRgb=0xffffffffu;
+    // Another car's wheel (shared_rims.h), 0 for the car's own in the word.
+    std::uint32_t sharedRim=0;
+    std::uint32_t sharedSpoiler=0; // The same for the spoiler.
     explicit OriginalCarAppearanceConfig(std::uint32_t carId=0);
 };
 // The original result owner already records these ACar calls. This handles

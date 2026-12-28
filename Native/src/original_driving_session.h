@@ -16,6 +16,8 @@ struct ImportedDrivingRoad {
     OriginalCollisionData collision;
     float accelerationScale=1.f;
     std::optional<std::uint32_t> speedCondition{};
+    // A computer rival's own line and speeds here (Story mode); without one the road is for solo or linked cars.
+    std::optional<OriginalRivalPath> rivalPath{};
 };
 
 // Outer race initializer159870..159888: copy exactly272 drive words and
@@ -147,6 +149,12 @@ public:
     // Online authority/checkpoint owners must synchronize such commands before
     // opting in; ordinary App presentation may use this only offline.
     void feedbackActorHeadlights(bool secondaryActor,bool enabled);
+    // Host only: holds the rival back during the story's unseen run-up. Zero releases him.
+    void limitRivalSpeed(float kmh);
+    void setWetRoad(bool wet);   // Rain that begins, or has yet to begin, during a race.
+    void limitEngine(float rpm); // The automatic gearbox changes up below this engine speed.
+    void setRivalPace(float share);
+    void keepRivalClose(bool on); // The host's own pace rule replaces his far-apart speeds.
     std::uint8_t raceAutomaticBrakeByte() const;
     // Original race transition observes actor bit14, which the numerical
     // solver publishes from its stopped latch. No host speed threshold.

@@ -99,6 +99,7 @@ void EngineAudio::playTuningCue(unsigned sourceCueId){
     if(nativeOneShots&&(originalSoundSet==1||originalSoundSet==2))nativeOneShots->play(21,sourceCueId);
 }
 void EngineAudio::playRaceCue(unsigned bank,unsigned cue){
+    if(hushed)return;
     if((bank!=2&&bank!=4&&bank!=5)||cue>=(bank==2?8u:bank==4?6u:3u))return;
     if(bank==2&&cue==7&&originalSoundSet==4&&backfireFrames_==0)backfireFrames_=2;
     // Contact feedback needs its own gain: raising all Effects also raises
@@ -196,7 +197,7 @@ void EngineAudio::clearOriginalDspSends(){
     for(auto& checkpoint:engineVoiceCheckpoints_)checkpoint.voices.clearDspSends();
 }
 void EngineAudio::stepOriginalEngine(const original::OriginalEngineControlInput& input,std::uint32_t& seed){
-    if(!nativeEngine)return;
+    if(!nativeEngine||hushed)return;
     if(pendingEngineFrame)throw std::logic_error("Original audio frame was not finished");
     if(backfireFrames_)--backfireFrames_;
     // The visual effect owner17CB00 keeps its two-frame lifetime after the
@@ -225,12 +226,12 @@ void EngineAudio::stopOriginalDriving(){
     stoppedEngine_=std::move(stopped);
 }
 void EngineAudio::requestOriginalTire(const original::OriginalAngularResult& feedback){
-    if(!nativeTire)return;
+    if(!nativeTire||hushed)return;
     ++engineStats.tireRequests;original::requestOriginalTireAudio(tireState,originalDrivingStopped_?1:0,feedback.feedbackSpeed,0,feedback.feedbackArgument,feedback.feedbackStrength);
     engineStats.maximumTireStrength=std::max(engineStats.maximumTireStrength,feedback.feedbackStrength);engineStats.maximumTireSpeed=std::max(engineStats.maximumTireSpeed,feedback.feedbackSpeed);
 }
 void EngineAudio::finishSoundFrame(std::uint32_t& seed){
-    if(!nativeEngine)return;
+    if(!nativeEngine||hushed)return;
     for(const auto& command:original::stepOriginalTireAudio(tireState,originalDrivingStopped_?1:0,seed)){if(command.type==original::OriginalTireCommandType::Play)engineStats.tireCueMask|=1u<<unsigned(command.value);nativeTire->apply(command);}
     nativeEngine->finishSoundFrame();renderOriginalEngineFrame();
 }
@@ -332,6 +333,7 @@ void EngineAudio::selection(const original::OriginalSelectionMusicCommand& comma
     if(command.operation==Op::Start||command.operation==Op::Unload||
         (command.operation==Op::Control&&command.word==0x001200a0))resetOutputQueue();
 }
+void EngineAudio::prepareMusicCue(unsigned cue){if(nativeMusic)nativeMusic->prepare(cue);}
 void EngineAudio::beginOriginalMusicCue(unsigned cue,bool requestSoundSet,int soundSet){
     stopLegendStream();
     if(!nativeMusic)throw std::logic_error("Original sequenced music is not configured");
@@ -344,6 +346,10 @@ void EngineAudio::beginOriginalMusicCue(unsigned cue,bool requestSoundSet,int so
     resultMusicManager={};selectOriginalSoundSet(soundSet);
     for(const auto& command:original::requestOriginalSelectionMusic(resultMusicManager,
         static_cast<original::OriginalSelectionMusicCue>(cue)))selection(command);
+}
+void EngineAudio::restartRaceMusic(){
+    if(musicScene!=1&&musicScene!=4)return; // Any other scene loads the song itself.
+    musicFrame=0;resetOutputQueue();
 }
 void EngineAudio::stopOriginalFinishStream(){
     music={};musicFrame=0;resetOutputQueue();
@@ -394,6 +400,27 @@ void EngineAudio::applyLegendStreamCommand(const original::OriginalLegendReturnE
     case C::StreamStop:stopLegendStream();break;
     default:break;
     }
+}
+void EngineAudio::playStory(const std::filesystem::path& file){playStoryClip(loadOriginalSpsd(file));}
+void EngineAudio::playStorySilence(){playStoryClip({});}
+void EngineAudio::playStoryClip(OriginalAudioClip clip){
+    endResultMusic();stopLegendStream();if(nativeMusic)nativeMusic->stop();
+    music=std::move(clip);music.looping=false;
+    musicFrame=0;musicScene=0;raceMusicHeld=false;loadedTrack=-1;attractChild=~0u;attractStats.stream=-1;
+    legendStreamOwner=true;legendStreamStats.stream=storyStream;legendStreamStats.playing=true;++legendStreamStats.starts;
+    legendStreamStats.volume=127;legendStreamFade={};musicGain=1;resetOutputQueue();
+}
+void EngineAudio::loadStoryLines(const std::vector<std::filesystem::path>& files){
+    stopStoryLine();storyLines_.clear();storyLineGains_.clear();
+    for(const auto& file:files){
+        auto clip=loadOriginalSpsd(file);double sum=0;for(const auto sample:clip.samples)sum+=double(sample)*sample;
+        // The disc's lines were recorded at different levels; bring them to one that carries over the engine.
+        const double level=std::sqrt(sum/double(std::max<std::size_t>(1,clip.samples.size())));
+        storyLineGains_.push_back(float(std::clamp(.16*32768/std::max(level,1.),.3,3.)/32768));storyLines_.push_back(std::move(clip));
+    }
+}
+void EngineAudio::loadStoryAlarm(const std::filesystem::path& file){
+    storyAlarmOn_=false;storyAlarmFrame_=0;storyAlarmGain_=0;storyAlarm_={};if(!file.empty())storyAlarm_=loadOriginalSpsd(file);
 }
 void EngineAudio::tickLegendStream(){
     if(!legendStreamOwner||!legendStreamFade.active||musicPaused)return;
@@ -554,12 +581,13 @@ std::array<short,2> EngineAudio::renderStereo(float rpm,float throttle,float spe
             if(!musicPaused&&musicScene==0&&nativeMusic){
                 const auto pcm=nativeMusic->renderFrame();
                 selectionPcm=pcm.dry;
-                // SELECT uses the dry instrument balance heard at Mode Select in Flycast.
-                // Menu sound effects still feed the shared processor independently below.
-                if(nativeMusic->statistics().cue!=int(original::OriginalSelectionMusicCue::Select)){
-                    for(unsigned bus=0;bus<dspInput.size();++bus)
-                        dspInput[bus]+=scaleSend(pcm.effects[bus],gains.music);
-                }
+                // Every score feeds the effects processor, SELECT included. Its
+                // left/right backing parts carry about as much effect return as
+                // direct sound. Flycast leaves this processor off by default
+                // (aica.DSPEnabled=false), so its Mode Select sounds drier than
+                // the arcade board; do not use that as the reference balance.
+                for(unsigned bus=0;bus<dspInput.size();++bus)
+                    dspInput[bus]+=scaleSend(pcm.effects[bus],gains.music);
             }
             std::array<std::int32_t,2> effectPcm{};
             if(!musicPaused&&nativeOneShots){const auto pcm=nativeOneShots->renderFrame();effectPcm=pcm.dry;for(unsigned bus=0;bus<16;++bus)dspInput[bus]+=scaleSend(pcm.effects[bus],gains.effects);}
@@ -572,6 +600,21 @@ std::array<short,2> EngineAudio::renderStereo(float rpm,float throttle,float spe
             // Race songs are already loudness-normalized. The legacy 38% bed
             // level would attenuate them again; retain it only for source cues.
             const float streamMixGain=musicScene==1||musicScene==4?music_loudness::raceMixGain:.38f;
+            float said=0;
+            if(storyLine_>=0&&!musicPaused){
+                if(std::size_t(storyLine_)>=storyLines_.size()||std::size_t(storyLineFrame_)+1>=storyLines_[std::size_t(storyLine_)].frames())storyLine_=-1;
+                else{
+                    const auto& clip=storyLines_[std::size_t(storyLine_)];const auto at=std::size_t(storyLineFrame_);const float part=float(storyLineFrame_-double(at));
+                    said=(clip.samples[at*clip.channels]*(1-part)+clip.samples[(at+1)*clip.channels]*part)*storyLineGains_[std::size_t(storyLine_)]*gains.effects;
+                    storyLineFrame_+=double(clip.sampleRate)/44100;
+                }
+            }
+            if(storyAlarm_.frames()>1&&!musicPaused&&(storyAlarmOn_||storyAlarmGain_>.0005f)){ // Eased in and out, so it never clicks.
+                storyAlarmGain_+=((storyAlarmOn_?.16f:0.f)-storyAlarmGain_)*.0015f;
+                const auto at=std::size_t(storyAlarmFrame_),count=storyAlarm_.frames();const float part=float(storyAlarmFrame_-double(at));
+                said+=(float(storyAlarm_.samples[at*storyAlarm_.channels])*(1-part)+float(storyAlarm_.samples[(at+1)%count*storyAlarm_.channels])*part)/32768.f*storyAlarmGain_*gains.effects;
+                storyAlarmFrame_+=double(storyAlarm_.sampleRate)/44100;if(storyAlarmFrame_>=double(count))storyAlarmFrame_-=double(count);
+            }
             std::array<float,2> stereo{};
             for(unsigned channel=0;channel<2;++channel){float song=0;
                 if(play&&!(cardRaceMusicOff&&(musicScene==1||musicScene==4))){const auto next=music.looping&&music.loopEnd&&frame+1>=loopEnd?music.loopStart:std::min(frame+1,music.frames()-1);
@@ -589,6 +632,7 @@ std::array<short,2> EngineAudio::renderStereo(float rpm,float throttle,float spe
                 else mixed=(engine[channel]*gains.engine+tires*gains.tires+song*streamMixGain*musicGain*gains.music+
                     (selectionPcm[channel]/32768.f)*.38f*gains.music+(wet[channel]/32768.f)*.38f+
                     (effectPcm[channel]/32768.f)*.45f*gains.effects)*.60f;
+                if(said!=0)mixed+=said;
                 if(gains.master!=1.f)mixed*=gains.master;
                 stereo[channel]=mixed;
             }

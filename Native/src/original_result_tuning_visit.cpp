@@ -1,11 +1,13 @@
 #include "original_result_tuning_visit.h"
+#include "shared_rims.h"
 #include <bit>
 #include <stdexcept>
 
 namespace idas3::original {
 OriginalResultTuningVisitBegin beginOriginalResultTuningVisit(OriginalResultTuningVisit& s,
     OriginalBattleProfile& p,const OriginalTuningData& data,std::uint32_t& rng,
-    const OriginalBattleResultAnimationSetup& setup,std::vector<std::uint8_t>* fullTuneOffers){
+    const OriginalBattleResultAnimationSetup& setup,std::vector<std::uint8_t>* fullTuneOffers,
+    OriginalGarageTuning garage){
     const auto before=p.words;
     s={};
     auto numeric=setup;
@@ -13,15 +15,23 @@ OriginalResultTuningVisitBegin beginOriginalResultTuningVisit(OriginalResultTuni
     // store is the source cap/commit, never an additional addition of points.
     const auto commit=initializeOriginalBattleResultAnimation(s.animation,numeric);
     p.setu(72,commit.balance);
-    if(!fullTuneOffers||(p.u(1180)&0xc00)!=0xc00)s.tuning=prepareOriginalResultTuning(p,data,rng);
+    if(garage==OriginalGarageTuning::TuneUp){
+        // A race result may offer an optional part here instead. Put back what
+        // that touched: the garage keeps those parts under Exterior.
+        const auto candidate=p.byte(154),cooldown=p.byte(155);const auto timer=p.u(1176);
+        s.tuning=prepareOriginalResultTuning(p,data,rng);
+        p.setByte(154,candidate);p.setByte(155,cooldown);
+        if(s.tuning.kind==OriginalTuningChildKind::optionalPart){const auto threshold=s.tuning.threshold;s.tuning={};s.tuning.threshold=threshold;p.setu(1176,timer);}
+    }else if(garage==OriginalGarageTuning::None&&(!fullTuneOffers||(p.u(1180)&0xc00)!=0xc00))s.tuning=prepareOriginalResultTuning(p,data,rng);
     // Explicit Gameplay action only: retain the mandatory source children,
     // then offer each uninstalled, affordable optional part once. No random
     // repeat/cooldown or extra race is needed to finish this visit.
-    if(fullTuneOffers&&(p.u(1180)&0xc00)==0xc00){
+    if(fullTuneOffers&&(garage==OriginalGarageTuning::Exterior?(p.u(1180)&0x400)!=0:
+            garage==OriginalGarageTuning::None&&(p.u(1180)&0xc00)==0xc00)){
         s.tuning={};const auto& optional=data.car(p.u(16)).optional;
         fullTuneOffers->resize(optional.size(),0);
         for(unsigned i=0;i<optional.size();++i){const auto& row=optional[i].words;
-            if((*fullTuneOffers)[i]||p.byte(156+row[1])==row[0]||p.u(72)<row[3])continue;
+            if((*fullTuneOffers)[i]||wornPart(p,row[1])==row[0]||(row[1]==9&&stickerDeclined(p))||p.u(72)<row[3])continue;
             (*fullTuneOffers)[i]=1;p.setByte(154,std::uint8_t(i));p.setByte(155,0);p.setu(1176,879);
             s.tuning.kind=OriginalTuningChildKind::optionalPart;s.tuning.sourceOwnerKind=2;break;
         }

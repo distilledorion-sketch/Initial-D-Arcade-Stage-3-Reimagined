@@ -134,6 +134,7 @@ public:
 #endif
     bool resize(int width,int height);
     bool loadTextures(const NativeTextureBank& bank,bool append=false);
+    bool updateTexture(std::uint32_t index,const NativeImage& image);
     bool draw(const Mesh& mesh,Vec3 eye,Vec3 target,bool night,bool wet,const std::uint32_t* overlay=nullptr,bool overlayBehindScene=false,
         const OriginalShowroomLighting* showroomLighting=nullptr,const OriginalRearViewFrame* rearView=nullptr,
         std::span<const OverlayPass> foreground={});
@@ -159,6 +160,7 @@ public:
     std::uint32_t screenFadeArgb=0;
     Vec3 vehiclePosition{},vehicleForward{0,0,1};
     bool vehicleLights=true;
+    unsigned headlampsOn=0; // On an added track at night: 2 our lamps, 4 the rival's.
     Vec3 opponentPosition{},opponentForward{0,0,1};
     bool opponentLights=false;
     // Native point-light fallback for geometry without a source ARRAY scope.

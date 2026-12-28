@@ -23,7 +23,8 @@ int main(int argc, char** argv) try {
     auto check = [](bool ok, const char* reason) { if (!ok) throw std::runtime_error(reason); };
     for (const auto& [bank, folder] : {std::pair{"cars/toyota_ae86t/textures", "Cars/toyota_ae86t"},
             {"hud/game2d/textures", "HUD/game2d"}, {"menus/game2d/textures", "HUD/game2d_sprites"},
-            {"navigation/ez", "HUD/navigation/ez"}, {"hud/faces/driver/textures", "HUD/faces/driver"}}) {
+            {"navigation/ez", "HUD/navigation/ez"}, {"menus/v3/v3sK02rival/textures", "Menus/v3sK02rival"},
+            {"tuning/v3sK12shop/textures", "Menus/v3sK12shop"}, {"hud/faces/driver/textures", "HUD/faces/driver"}}) {
         auto source = assets / bank / "textures.idastex";
         auto path = root / "Mods" / folder / "texture_001.png";
         fs::create_directories(path.parent_path());
@@ -42,6 +43,15 @@ int main(int argc, char** argv) try {
         images[1] = stock;
         idas3::applyTextureSkin(source, images);
         check(images[1].argb == stock.argb, "Damaged PNG changed stock texture");
+        NativeImage extra = stock;
+        std::ofstream(path.parent_path() / "name_00.png", std::ios::binary)
+            .write(reinterpret_cast<const char*>(png), sizeof(png));
+        check(!idas3::loadSkinPicture(source, "name_00.png", 1, 1, extra) && extra.argb == stock.argb,
+              "Oversized extra picture was accepted");
+        check(!idas3::loadSkinPicture(source, "name_01.png", 4, 4, extra) && extra.argb == stock.argb,
+              "Absent extra picture was reported");
+        check(idas3::loadSkinPicture(source, "name_00.png", 4, 4, extra) && extra.width == 2 && extra.height == 1 &&
+              extra.argb == std::vector<std::uint32_t>({0xff03a7fcu, 0x18ff8004u}), "Extra picture mismatch");
         fs::remove(path);
         idas3::applyTextureSkin(source, images);
         check(images[1].argb == stock.argb, "Removing skin did not restore stock colors");

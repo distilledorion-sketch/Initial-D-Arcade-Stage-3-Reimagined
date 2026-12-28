@@ -27,6 +27,16 @@ cmake --build Native/build-unity-d --target Idas3WheelFeedback
 
 For a distributable Windows build, compile the Japanese `Idas3Unity` target in a separate CMake build directory. Set `IDAS3_JAPANESE_PROGRAM` to the extracted Rev C `idas3_main_0C020000.bin` and `IDAS3_PLUGIN_OUTPUT_DIRECTORY` to a separate output folder. Pass that DLL and program to the Windows packager as `--japanese-plugin` and `--japanese-program`, alongside the English `--program`. Setup uses the player's selected disc to restore the matching native library.
 
+## Drawing plugin
+
+`Idas3Draw.dll` draws the original scene, the added tracks and the menus. A built copy is supplied in `Assets/Plugins/x86_64`. To rebuild it, run `Native\fastdraw\build.cmd` (Python 3 and the Visual C++ tools are required), then copy `Native/fastdraw/build/Idas3Draw.dll` over the supplied one. Without the plugin the game falls back to Unity's drawing; `-idas3-classic-draw` forces that.
+
+## Story mode and Special Stage roads
+
+`Tools/GameSetup/disc_added.py` and `Tools/GameSetup/special_stage` make the story, four roads, course reflections and car shadows on the player's PC. They read the player's own discs and need Pillow. Their output is game data: never add it to the repository or a release. The garage and Four Passes pictures are in `Assets/StreamingAssets/ArcadeAccuracy`.
+
+The files say **1.0.0** because the updater in earlier versions only understands three-part numbers; the game shows **1.00**. The build number sent with a Time Attack is `Idas3CommunityTimes.RequiredSubmissionBuild`, which must match the leaderboard service. The 1.00 Windows package was made by adding the changed files to the .72 package, not with a fresh Unity build.
+
 ## Unity player
 
 Run `Build Unity.cmd` to build the native plugin and Windows player. The output is `Builds/Current/InitialDUnity.exe`. The script stages all native runtime data and all nine imported courses beside the player.

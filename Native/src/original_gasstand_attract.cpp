@@ -2,6 +2,7 @@
 #include "original_menu_backdrop.h"
 #include "original_gasstand_attract.h"
 #include "original_gasstand_data.h"
+#include "character_names.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -18,6 +19,15 @@ void validate(const OriginalGasstandState& s){const auto rows=script(s.script);i
 }
 void resetOriginalGasstand(OriginalGasstandState& s,unsigned id){(void)script(id);s={};s.script=id;s.brandX=gasstand_data::lit_0C0D095C;}
 unsigned nextOriginalGasstandScript(unsigned previous,bool skipBattle,bool skipCustomization){if(previous>2)throw std::invalid_argument("Invalid prior gasstand script");unsigned next=(previous+1)%3;if(skipCustomization&&next==0)next=1;if(skipBattle&&next==1)next=2;return next;}
+// The authored rows are constant views, so a renamed row keeps its own text.
+struct NamedMessage {
+    std::array<std::string,3> text;Message row;
+    explicit NamedMessage(const Message& source):row(source){
+        for(unsigned i=0;i<3;++i){text[i]=withCharacterNames(source.lines[i]);row.lines[i]=text[i];}
+    }
+    NamedMessage(const NamedMessage&)=delete;
+    NamedMessage& operator=(const NamedMessage&)=delete;
+};
 static void advanceMessage(OriginalGasstandState& s,const Message& row,unsigned rowCount){
     validate(s);if(s.completed)return;
     //0D0D20 four-state Main. The renderer also owns two source animation
@@ -43,7 +53,8 @@ static void advanceMessage(OriginalGasstandState& s,const Message& row,unsigned 
 }
 void stepOriginalGasstand(OriginalGasstandState& s){
     const auto rows=script(s.script);
-    advanceMessage(s,s.message<rows.size()?rows[s.message]:Message{},unsigned(rows.size()));
+    const NamedMessage named(s.message<rows.size()?rows[s.message]:Message{});
+    advanceMessage(s,named.row,unsigned(rows.size()));
 }
 void OriginalGasstandAttract::step(){
     const auto& rows=japaneseRows_.at(state_.script);
@@ -116,7 +127,9 @@ static std::vector<OriginalGasstandDraw> dialogueDraws(const OriginalGasstandSta
 }
 std::vector<OriginalGasstandDraw> originalGasstandDraws(const OriginalGasstandState& s){
     const auto rows=script(s.script);
-    return dialogueDraws(s,s.message<rows.size()?&rows[s.message]:nullptr,false);
+    if(s.message>=rows.size())return dialogueDraws(s,nullptr,false);
+    const NamedMessage named(rows[s.message]);
+    return dialogueDraws(s,&named.row,false);
 }
 bool OriginalGasstandAttract::available(const std::filesystem::path& root){
     for(const char* file:{"data/original_assets/attract/gasstand/gasstand.idasmesh","data/original_assets/attract/gasstand/textures/textures.idastex","data/original_assets/menus/v3/v3sA00etc/v3sA00etc.idasmesh","data/original_assets/menus/v3/v3sA00etc/textures/textures.idastex"})
@@ -126,6 +139,7 @@ bool OriginalGasstandAttract::available(const std::filesystem::path& root){
         (std::filesystem::is_regular_file(attract/"gasstand/dialogue.bin")&&std::filesystem::is_regular_file(attract/"gasstand/font/textures.idastex"));
 }
 void OriginalGasstandAttract::load(const std::filesystem::path& root){
+    loadCharacterNames(root);
     const auto gas=root/"data/original_assets/attract/gasstand",etc=root/"data/original_assets/menus/v3/v3sA00etc";
     gasstand_=NativeModel::load(gas/"gasstand.idasmesh");gasstandTextures_=NativeTextureBank::load(gas/"textures/textures.idastex");
     etc_=NativeModel::load(etc/"v3sA00etc.idasmesh");etcTextures_=NativeTextureBank::load(etc/"textures/textures.idastex");
@@ -179,6 +193,9 @@ void OriginalGasstandAttract::paintText(std::span<std::uint32_t> target,int widt
 }
 void OriginalGasstandAttract::paintMenuMargins(std::span<std::uint32_t> target,int width,int height,std::uint64_t frame)const{
     paintMenuLogoBackdrop(target,width,height,logoBackdrop_,frame,true);
+}
+void OriginalGasstandAttract::paintMenuBackdrop(std::span<std::uint32_t> target,int width,int height,std::uint64_t frame)const{
+    paintMenuLogoBackdrop(target,width,height,logoBackdrop_,frame);
 }
 void OriginalGasstandAttract::paintImpl(std::span<std::uint32_t> target,int width,int height,bool optimized)const{
     if(width<=0||height<=0||target.size()!=std::size_t(width)*height)throw std::invalid_argument("Invalid gasstand destination");

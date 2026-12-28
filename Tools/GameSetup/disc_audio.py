@@ -1,5 +1,6 @@
 """Materialize sound driver records and music scores from a verified disc extraction."""
 import concurrent.futures
+import ctypes
 import hashlib
 import os
 from pathlib import Path
@@ -25,7 +26,20 @@ def reuse_score(previous, relative, expected, destination):
     destination.write_bytes(score)
     return True
 
-def generate(game, project, converters, dependency_path=None, only_missing=False, previous=None, reference=None):
+def song_workers():
+    """Every song is worked out by itself on one processor core, with up to about 160 MB of memory."""
+    cores = os.cpu_count() or 2
+    class Status(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [(n, ctypes.c_uint64) for n in (
+            "total", "free", "page_total", "page_free", "virtual_total", "virtual_free", "extended")]
+    status = Status(size=ctypes.sizeof(Status))
+    room = 2
+    if os.name == "nt" and ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        room = status.free // 2 // (160 << 20)
+    return max(2, min(cores - 2, room, 16))
+
+
+def generate(game, project, converters, dependency_path=None, only_missing=False, previous=None, reference=None, stopped=None, effects=True, songs=True):
     host = game / "driveA/HOSTFS"
     program = (game / "idas3_main_0C020000.bin").read_bytes()
     from arcade_program import BASE, identify
@@ -58,10 +72,15 @@ def generate(game, project, converters, dependency_path=None, only_missing=False
                     reader.seek(max(start, end - 8192))
                     tail = reader.read().decode("utf-8", errors="replace").strip()
                 raise ValueError(f"{Path(log.name).stem}: {filename} stopped (exit code {result.returncode}).\n{tail}")
-        with (project.parent / (project.name + "-sounds.log")).open("wb") as log:
-            command("import_original_oneshot", scope=env, log=log)
+        if effects:
+            with (project.parent / (project.name + "-sounds.log")).open("wb") as log:
+                command("import_original_oneshot", scope=env, log=log)
+        if not songs:
+            return
         def score(item):
             name, index = item
+            if stopped is not None and stopped.is_set():
+                return None
             directory = audio / ("selection" if index < 3 else "music")
             directory.mkdir(parents=True, exist_ok=True)
             dest = directory / (name.lower() + ".idms")
@@ -81,8 +100,8 @@ def generate(game, project, converters, dependency_path=None, only_missing=False
                             scope=dict(env, IDAS3_AUDIO_WORK=str(work)), log=log)
                     command("fix_deferred_pitch", dest, scope=env, log=log)
                 dest.with_suffix(".idms.lagged").unlink(missing_ok=True)
-                print("Generated music:", name, flush=True)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
+                print(f"Generated music: {name}\n", end="", flush=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=song_workers()) as workers:
             reused = sum(result is True for result in workers.map(score, cues.items()))
             if previous is not None:
                 print(f"Reused {reused} of {len(cues)} verified music scores.", flush=True)

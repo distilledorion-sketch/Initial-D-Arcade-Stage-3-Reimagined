@@ -1,8 +1,22 @@
 #include "original_music_playback.h"
 #include <cstdlib>
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 namespace idas3 {
+namespace {
+// ARM3440 and its fraction table at80B4: 3072 units an octave, read in steps
+// of four. The rounding reproduces all768 source entries exactly.
+std::uint16_t encodePitch(std::int32_t units){
+    const auto octave=units>=0?units/3072:-((3071-units)/3072);
+    const auto fraction=unsigned(std::lround(1024*(std::exp2((units-octave*3072)/4/768.)-1)));
+    return std::uint16_t(((unsigned(octave)&15)<<11)+fraction);
+}
+std::int32_t pitchUnits(std::uint16_t pitch){
+    const int octave=int(((pitch>>11)&15)^8)-8;
+    return octave*3072+4*int(std::lround(768*std::log2(1+(pitch&1023)/1024.)));
+}
+}
 OriginalMusicPlayback::OriginalMusicPlayback(const std::filesystem::path& root):root_(root){
     // The menu cues are reached from the title screen with no load step of
     // their own, so they stay eager; the rest arrive through a request.
@@ -52,7 +66,7 @@ void OriginalMusicPlayback::start(unsigned cue){
     // bit80 preserves the newly started score. Ordinary note-off has tails.
     pool_.reset();notes_.clear();stats_.cue=int(cue);stats_.sourceLevel=stats_.fadeLevel=127;
     track_={};track_.flags0=0x80;track_.header1=0x40;track_.bank2=0;
-    sequences_[cue].start();timerPhase_=0;++stats_.songsStarted;
+    sequences_[cue].start();timerPhase_=0;slides_={};slideCursor_=0;++stats_.songsStarted;
 }
 void OriginalMusicPlayback::apply(const original::OriginalSelectionMusicCommand& command){
     using Op=original::OriginalSelectionMusicOperation;
@@ -79,10 +93,34 @@ void OriginalMusicPlayback::control(std::uint32_t word,unsigned argument){
     else if(word==0x001200a0)stop();
     else throw std::invalid_argument("Unhandled original selection music manager control");
 }
+// ARM3E18: a sliding channel remembers its last key. Its next note starts there
+// and covers the distance in the instrument's number of services.
+void OriginalMusicPlayback::beginSlide(std::uint32_t command){
+    if(command>>28!=9||!((command>>8)&127))return;
+    const auto channel=(command>>24)&15;const int duration=banks_[stats_.cue].slideDurations[channel];
+    if(!duration)return;
+    auto& s=slides_[channel];const int key=int((command>>16)&127),previous=int(s.previousKey);
+    s.previousKey=unsigned(key);s.distance=(previous-key)*256;
+    if(!s.distance)return;
+    s.step=s.distance/duration;if(!s.step)s.step=previous<key?-1:1;
+}
+// ARMF94/1120/2478, once a TimerB tick: eight of the64 voices each time, so
+// every voice moves once in eight ticks. Crossing zero lands on the note.
+void OriginalMusicPlayback::advanceSlides(){
+    const auto first=slideCursor_;slideCursor_=(slideCursor_+8)&63;
+    for(auto& note:notes_)if(note.slide){
+        const auto slot=pool_.slotIndex(note.id);if(slot<first||slot>=first+8)continue;
+        const auto after=note.slide-slides_[note.channel].step;
+        note.slide=(note.slide<0)!=(after<0)?0:after;
+        note.parameters.pitch=note.slide?encodePitch((pitchUnits(note.targetPitch)+note.slide)&~3):note.targetPitch;
+        pool_.configure(note.id,note.parameters);
+    }
+}
 void OriginalMusicPlayback::dispatch(const OriginalMusicSequenceEvent& event){
     using Kind=OriginalMusicSequenceEventKind;
     std::erase_if(notes_,[&](const auto& note){return !pool_.active(note.id);});
     if(event.kind==Kind::Command){
+        beginSlide(event.command);
         // Voice reset/start is represented by native start. Forward authored
         // commands so the shared sound manager handles their DSP side effects.
         if(commandOutput_)commandOutput_(unsigned(stats_.cue),event.command);
@@ -126,6 +164,10 @@ void OriginalMusicPlayback::dispatch(const OriginalMusicSequenceEvent& event){
                old.cue==note.cue&&old.channel==note.channel&&old.group==note.group){
                 pool_.keyOffHardware(old.id);++stats_.percussionChokes;
             }
+        if(banks_[note.cue].slideDurations[note.channel&15]&&slides_[note.channel&15].distance){
+            note.targetPitch=note.parameters.pitch;note.slide=slides_[note.channel&15].distance;
+            note.parameters.pitch=encodePitch((pitchUnits(note.targetPitch)+note.slide)&~3);++stats_.slides;
+        }
         setVolume(note);
         // The driver programmed a total level into register 0x28 and the ARM
         // harness verified it. Ours is derived instead, so it has to agree.
@@ -164,6 +206,11 @@ void OriginalMusicPlayback::dispatch(const OriginalMusicSequenceEvent& event){
             if(note.releasing&&!event.configureReleaseTails&&
                 !(event.configureReleaseAt40Voices&&pool_.activeVoices()>=40))continue;
             applyOriginalMusicParameterPatch(note.parameters,event);
+            // Source4064 keeps a slide running underneath a pitch bend.
+            if(note.slide&&(event.parameterMask&OriginalMusicPitch)){
+                note.targetPitch=note.parameters.pitch;
+                note.parameters.pitch=encodePitch((pitchUnits(note.targetPitch)+note.slide)&~3);
+            }
             // Channel volume reaches the total level, which is derived. Take
             // the driver's own inputs and recompute it, so the manager's
             // later volume changes and fades still layer on correctly.
@@ -183,7 +230,7 @@ OriginalIcsMixFrame OriginalMusicPlayback::renderFrame(){
     pool_.pollDriver();
     // ARM716C advances TimerB state, then7234 polls its updated score/fade.
     if(timerPhase_==44){
-        timerPhase_=0;tickOriginalMusicFade(track_);const auto events=pollOriginalMusicFade(track_);
+        timerPhase_=0;advanceSlides();tickOriginalMusicFade(track_);const auto events=pollOriginalMusicFade(track_);
         for(unsigned i=0;i<events.count;++i)if(events.events[i].local){
             const auto command=events.events[i].command;
             if((command&0xffff0000)==0xa01c0000){stats_.fadeLevel=originalMusicFadeLevel(std::uint8_t(command>>8));updateVolumes();}

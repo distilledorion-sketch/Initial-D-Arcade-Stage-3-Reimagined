@@ -13,6 +13,9 @@ public:
     using Query=std::function<bool(OriginalCollisionQuery&)>;
     void load(const std::filesystem::path& projectRoot);
     void reset();
+    // OURS, for the added tracks: a point over a verge is a third darker, and their verges are marked in patches, so the
+    // light beside the car flickered while driving. True: every point keeps its full light.
+    bool evenLight=false;
     // Exact0D5320 copies the complete64-byte road query into all9 points.
     // Preserve original road data/cached triangle semantics in the callback.
     void bindRoad(const OriginalCollisionQuery&);
@@ -22,6 +25,11 @@ public:
     // Exact0D50A0 at the existing source contact-query boundary. The source
     //034E60 draws the previously published model before invoking this update.
     unsigned advance(const Matrix& carVisualWorldMatrix,const Query&);
+    // Not the arcade's: its nine points take whatever ground is below them. Beside a guardrail that is the slope
+    // behind it, metres lower, and the sheet of light dives under the road. When the points leave the road this
+    // moves them back to where it ends, with the same picture below them. False when the car itself is off it.
+    bool leavesRoad()const;
+    bool endAtRoadEdge(const Matrix& carVisualWorldMatrix,const Query&);
     const NativeModel& model() const {return model_;}
     const std::array<Record,9>& records()const{return records_;}
     const std::array<OriginalCollisionQuery,9>& queries()const{return queries_;}

@@ -37,7 +37,7 @@ bool updateOriginalRivalPace(OriginalRivalState& r,OriginalActorState& pub,std::
     const OriginalDriveState& player,const OriginalActorState& actor){
     ++ticks;
     if(r.u(0)==0)return false;
-    if(in.condition0C9015CC>=18||in.profile0CAA9868>=32||path.condition!=in.condition0C9015CC||path.inclusiveLastIndex!=data.word(tableBase+path.condition*8)||path.points.size()<path.inclusiveLastIndex+11||r.u(12)>path.inclusiveLastIndex)
+    if(in.condition0C9015CC>=18||in.profile0CAA9868>=32||path.condition!=in.condition0C9015CC||(path.hostSpeeds.empty()?path.inclusiveLastIndex!=data.word(tableBase+path.condition*8):path.hostSpeeds.size()<=path.inclusiveLastIndex)||path.points.size()<path.inclusiveLastIndex+11||r.u(12)>path.inclusiveLastIndex)
         throw std::invalid_argument("Original rival pace selection/path state outside source memory contract");
     const auto profile=in.profile0CAA9868,condition=in.condition0C9015CC;
     const auto last=std::int32_t(path.inclusiveLastIndex);
@@ -48,7 +48,8 @@ bool updateOriginalRivalPace(OriginalRivalState& r,OriginalActorState& pub,std::
         float distance=z*z;distance=std::fma(x,x,distance);if(best>distance){best=distance;nearest=candidate;}
     }
     if(nearest==last){nearest=0;r.setu(16,1);}r.setu(12,std::uint32_t(nearest));
-    const auto delta=signedWord(std::uint32_t(nearest)-player.u(0x118));
+    const bool hostPath=!path.hostSpeeds.empty();
+    const auto delta=hostPath?0:signedWord(std::uint32_t(nearest)-player.u(0x118));
     const auto upper=signedWord(data.word(0x0C271E2C+profile*8)),lower=signedWord(data.word(0x0C271E30+profile*8));
     const std::int32_t band=upper>delta&&lower<delta?0:delta>=0?1:-1;r.setu(88,std::uint32_t(band));
     const auto& next=path.points[std::size_t(nearest)+1];const auto& ahead=path.points[std::size_t(nearest)+11];
@@ -61,12 +62,13 @@ bool updateOriginalRivalPace(OriginalRivalState& r,OriginalActorState& pub,std::
         coefficient=high-low;coefficient=progress*coefficient;coefficient/=15.f;coefficient+=low;
     }
     if(player.u(0x434))coefficient*=lit(0x3F7851EC);if(player.u(0x438))coefficient*=lit(0x3F6E147B);
-    float target=float(signedWord(data.word(0x0C2724A4+condition*4000+std::uint32_t(nearest)*4)));
-    if(band==0){
+    float target=hostPath?path.hostSpeeds[std::size_t(nearest)]:float(signedWord(data.word(0x0C2724A4+condition*4000+std::uint32_t(nearest)*4)));
+    if(band==0||in.hostClose||hostPath){
         if(signedWord(ticks)<=779)target*=data.scalar(0x0C271CB0+profile*12);
-        for(unsigned region=0;region<2;++region){const auto base=0x0C271F2C+profile*24+region*12;const auto begin=signedWord(data.word(base)),end=signedWord(data.word(base+4));if(nearest>begin&&nearest<end)target*=data.scalar(base+8);}
+        if(!hostPath)for(unsigned region=0;region<2;++region){const auto base=0x0C271F2C+profile*24+region*12;const auto begin=signedWord(data.word(base)),end=signedWord(data.word(base+4));if(nearest>begin&&nearest<end)target*=data.scalar(base+8);}
         target*=coefficient;target*=data.scalar(0x0C27222C+(in.opponentProgress0C901644&15)*4);
     }else target*=band==1?lit(0x3F333333):lit(0x3F99999A);
+    if(in.hostPace!=1.f)target*=in.hostPace;
     if(in.aiDifficulty)target*=1.f+.05f*float(std::min(in.aiDifficulty,2u));
     float correction=target-r.f(68);correction/=3.f;if(correction< -1.f)correction=-1.f;else if(correction>1.f)correction=1.f;
     float speed=r.f(68)+correction;r.setf(68,speed);
@@ -76,6 +78,7 @@ bool updateOriginalRivalPace(OriginalRivalState& r,OriginalActorState& pub,std::
     if(!(speed>0.f))speed=0.f;
     if((actor.u(0x50)&0x8000)==0)speed=0.f;
     if(condition>3&&r.u(16)==1)speed=0.f;
+    if(in.hostSpeedLimit>0&&speed>in.hostSpeedLimit)speed=in.hostSpeedLimit;
     r.setf(68,speed);r.setf(72,speed/200.f);
     return true;
 }

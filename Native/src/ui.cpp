@@ -152,7 +152,7 @@ void Hud::routePreview(const Course& c,float x,float y,float w,float h){
 }
 void Hud::map(const Course& c,float x,float y,float w,float h,
         const VehicleState& player,const VehicleState* rival,int cardNavigation,
-        bool night,float progress,float rivalProgress){
+        bool night,float progress,float rivalProgress,const StoryHud* disc){
     const UnityUiHudScope mapGroup(5);
     const int display=cardNavigation==1?2:cardNavigation==2?1:mapDisplay_;
     if(display==2||c.points.size()<2||!pixels)return;
@@ -171,6 +171,7 @@ void Hud::map(const Course& c,float x,float y,float w,float h,
     if(display==1){
         mapX0_=std::max(0,int(left));mapY0_=std::max(0,int(top));
         mapX1_=std::min(width,int(right));mapY1_=std::min(height,int(bottom));
+        if(disc){disc->cup({pixels,std::size_t(width)*height},width,height,storyWater_);return;}
         waterCupArtwork_.paint({pixels,std::size_t(width)*height},width,height,waterCup_,
             (left+right)*.5f,(top+bottom)*.5f,100.f*fit*mapScale);
         return;
@@ -331,7 +332,9 @@ const std::uint32_t* Hud::paint(const UiState& s){
     const bool useOriginalHud=originalHudReady;
     const bool onlineBattle=s.onlineBattleHud.active;
     const bool blindAttack=onlineBattle&&s.night&&!s.onlineBattleHud.opponentHeadlights;
-    const bool battleHud=s.battle||onlineBattle;
+    const StoryHud* disc=useOriginalHud&&s.storyHud&&s.storyHud->ready()&&!s.menu&&!s.debug?s.storyHud:nullptr;
+    const bool passenger=s.battleFace&&!s.battle&&!onlineBattle; // Story: somebody rides along and there is no rival.
+    const bool battleHud=s.battle||onlineBattle||passenger;
     const bool settledBattleResults=!s.originalFinishOwner&&useOriginalHud&&s.battle&&s.battleResults&&(s.battleResults->profileMode==0||s.battleResults->profileMode==2)&&race.phase==RacePhase::Finished&&!s.menu&&!s.paused&&s.finishBanner==OriginalHudState::FinishBanner::none;
     const bool settledTimeAttackResults=(!s.originalFinishOwner||s.originalFinishRecord)&&useOriginalHud&&s.results&&!battleHud&&race.phase==RacePhase::Finished&&!race.timeUp&&!s.menu&&!s.paused&&s.finishBanner==OriginalHudState::FinishBanner::none;
     const bool settledResults=settledBattleResults||settledTimeAttackResults;
@@ -387,7 +390,7 @@ const std::uint32_t* Hud::paint(const UiState& s){
         // zero for any valid packet. Project the displayed rival position.
         if(!settledResults&&!announcement&&s.car)map(c,14,352,112,112,*s.car,blindAttack?nullptr:s.rival,
             s.frontend?s.frontend->battleProfile.byte(1186):0,s.night,
-            s.progress/std::max(1.f,c.length));
+            s.progress/std::max(1.f,c.length),-1,disc);
         if(race.originalTiming&&!useOriginalHud){
             label(28,110,"TIME "+std::to_string(std::max(0,(race.remaining6000+5999)/6000)),25,yellow,true);
             label(28,148,"SECTION TIME",15,white,true);
@@ -442,7 +445,7 @@ const std::uint32_t* Hud::paint(const UiState& s){
         OriginalHudState state;state.speedKmh=v.speedKmh();state.gear=v.gear;state.automatic=s.automatic;
         state.slide208=entrance.labels;state.slide212=entrance.backings;
         state.elapsedTicks6000=race.originalTiming?race.elapsed6000:std::uint32_t(std::min<std::uint64_t>(race.ticks*100,UINT32_MAX));
-        state.extendedCountdown=s.extendedCountdown;state.timePanel=race.originalTiming&&!s.debug;state.remainingTicks6000=race.remaining6000;
+        state.extendedCountdown=s.extendedCountdown;state.timePanel=race.originalTiming&&!s.debug;state.noLimit=s.noTimeLimit;state.remainingTicks6000=race.remaining6000;
         state.simpleTime=s.frontend&&s.frontend->battleProfile.byte(1188)==1;
         if(s.useDisplayedRemaining)state.remainingTicks6000=s.displayedRemaining6000;
         state.timeExtended=s.timeExtended&&!s.paused&&race.phase==RacePhase::Running;
@@ -454,8 +457,20 @@ const std::uint32_t* Hud::paint(const UiState& s){
         state.tachType=originalTachTypeForCar(s.frontend?unsigned(s.frontend->car):0u,
             s.frontend?s.frontend->battleProfile.byte(164):0,
             s.frontend?s.frontend->battleProfile.byte(152):0);
-        state.rpm=originalTachDisplayRpm(v.rpm,state.tachType);
+        if(s.tachDial>=0)state.tachType=unsigned(s.tachDial);
+        // The needle shaking at 8000 in story stage 15 goes a little past the dial's last mark, as on the disc.
+        state.rpm=s.tachDial>=0&&std::isfinite(v.rpm)?std::clamp(v.rpm,0.f,12000.f):originalTachDisplayRpm(v.rpm,state.tachType);
         state.edgeAnchored=true;
+        if(disc){
+            auto story=s.story;story.tachType=int(state.tachType);story.digit=s.paused?-1:race.originalTiming?race.originalStartDigit:race.phase==RacePhase::Countdown?std::clamp(race.countdownDigit(),1,3):race.ticks<60?0:-1;
+            const auto target=std::span<std::uint32_t>(pixels,std::size_t(width)*height);
+            if(s.rearView&&!announcement){ // The arcade's mirror stays.
+                OriginalBattleHudState mirror;mirror.flags104=1;OriginalBattleHudAnimation animation;
+                originalBattleHud.paintGame2d(target,width,height,drawOriginalBattleHud(mirror,animation),true);battlePresentation_.mirrorEnabled=true;
+            }
+            disc->paint(target,width,height,state,story,storyWater_);
+            unityUiMarkHud(pixels);return pixels;
+        }
         originalHud.paint(std::span<std::uint32_t>(pixels,std::size_t(width)*height),width,height,state);
         if(announcement&&race.phase==RacePhase::Finished&&s.battleResults)
             originalBattleResults.paintFinishNotice(std::span<std::uint32_t>(pixels,std::size_t(width)*height),
@@ -496,7 +511,7 @@ const std::uint32_t* Hud::paint(const UiState& s){
             if(newFrame)battleFrameAnimation=battleAnimation;
             OriginalBattleHudState battle; //0C71E0 source default plus caller fields
             battle.slide208=entrance.labels;battle.slide212=entrance.backings;
-            battle.flags104=0x001ffffe|(s.rearView?1u:0u);battle.profileMode0C31C99C=mode;
+            battle.flags104=(passenger?0x800u:0x001ffffeu)|(s.rearView?1u:0u);battle.profileMode0C31C99C=mode;
             battle.frame204=frame;battle.validity96=onlineBattle?s.onlineBattleHud.rivalPositionFraction:s.battleRivalPositionFraction;
             // Keep the original ADVANTAGE header and unavailable-distance
             // artwork when a night opponent turns their headlights off.
@@ -516,8 +531,19 @@ const std::uint32_t* Hud::paint(const UiState& s){
                 if(draw.kind==OriginalBattleHudDraw::Kind::game2d){++battlePresentation_.game2dCommands;if(draw.draw.index==186)battlePresentation_.mirrorEnabled=true;}
                 if(draw.kind==OriginalBattleHudDraw::Kind::portrait228)++battlePresentation_.portraitCommands;
             }
-            const std::string name=onlineBattle?std::string{}:std::string(original::originalBattlePortraitBank(s.battleEnemy,s.battleProfileMode));
-            if(!name.empty()){
+            const std::string name=onlineBattle||s.battleNameless?std::string{}:std::string(original::originalBattlePortraitBank(s.battleEnemy,s.battleProfileMode));
+            if(s.battleFace&&!onlineBattle&&!portraits.empty()){
+                // It takes the arcade portrait's middle and slides in with it. The window fills 102 x 60 of its 128 x 64 picture.
+                const auto& chunks=portraits.begin()->second.model.chunks;const float fit=std::min(float(width)/640.f,float(height)/480.f);
+                for(const auto& draw:draws)if(draw.kind==OriginalBattleHudDraw::Kind::portrait228){
+                    float x0=1e9f,x1=-1e9f,y0=1e9f,y1=-1e9f;
+                    for(const auto& batch:chunks.at(draw.draw.index).batches)for(const auto& v:batch.vertices){
+                        const auto p=original::transformOriginalPoint(draw.draw.matrix,{v.position.x,v.position.y,v.position.z});
+                        x0=std::min(x0,p[0]);x1=std::max(x1,p[0]);y0=std::min(y0,-p[1]);y1=std::max(y1,-p[1]);}
+                    const float size=1.1f*fit,x=float(width)-640.f*fit+(x0+x1)*50.f*fit-51.f*size,y=(y0+y1)*50.f*fit-30.f*size;
+                    compositeImage(target,width,height,*s.battleFace,x,y,float(s.battleFace->width)*size,float(s.battleFace->height)*size);
+                }
+            }else if(!name.empty()){
                 const auto& asset=portraits.at(name);const float fit=std::min(float(width)/640.f,float(height)/480.f);
                 for(const auto& draw:draws)if(draw.kind==OriginalBattleHudDraw::Kind::portrait228){
                     auto chunk=asset.model.chunks.at(draw.draw.index);
@@ -534,8 +560,9 @@ const std::uint32_t* Hud::paint(const UiState& s){
                     battlePresentation_.playerName=rows[0].text;battlePresentation_.rivalName=rows[1].text;
                     battlePresentation_.playerCarCode=rows[0].carCode;battlePresentation_.rivalCarCode=rows[1].carCode;
                     battlePresentation_.playerGlyphs=std::uint32_t(rows[0].glyphs.size());battlePresentation_.rivalGlyphs=std::uint32_t(rows[1].glyphs.size());
-                }else originalBattleNames.paint(target,width,height,s.battleEnemy,s.battleProfileMode,
-                    s.frontend?unsigned(s.frontend->car):0u,s.battleRivalCar,s.frontend?&s.frontend->battleProfile:nullptr);
+                }else if(passenger)originalBattleNames.paintTimeAttack(target,width,height,s.frontend?unsigned(s.frontend->car):0u,s.frontend?&s.frontend->battleProfile:nullptr);
+                else originalBattleNames.paint(target,width,height,s.battleEnemy,s.battleProfileMode,
+                    s.frontend?unsigned(s.frontend->car):0u,s.battleRivalCar,s.frontend?&s.frontend->battleProfile:nullptr,s.battleNameless);
             }
         }
         if(!s.paused&&race.originalTiming&&race.originalStartDigit>=0)originalHud.paintStartSignal(std::span<std::uint32_t>(pixels,std::size_t(width)*height),width,height,race.originalStartDigit,race.originalStartElapsed);

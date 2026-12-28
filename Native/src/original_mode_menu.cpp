@@ -146,6 +146,18 @@ std::vector<OriginalModeMenuDraw> originalModeMenuDraws(const OriginalModeMenuSt
     const float twice=phase+phase;
     const auto sceneShade=shade(std::max((1.f-twice)*.30000001192092896f,0.f));
     const auto titleShade=shade(std::max((1.f-twice)*.5f,0.f));
+    if(state.extraTile){
+        // Not an arcade state: Time Attack and Bunta, unchosen, one row (96 px)
+        // higher, or Bunta alone two rows higher. The caller paints the native
+        // tiles and their details.
+        const float up=.96f*float(state.extraTile);
+        for(std::size_t i=std::size_t(state.extraTile);i<records.size();++i){
+            draw(records[i].scene,0,up,1,sceneShade,true);
+            draw(records[i].title,records[i].x,records[i].y+up,.699999988079071f,titleShade,true);
+        }
+        draw(4);draw(5);
+        return out;
+    }
     const float alpha=std::min(2.f-twice,1.f);
     const auto alphaByte=std::uint32_t(std::int32_t(255.f*alpha));
     const auto confirmationColor=alphaByte|(alphaByte<<8)|(alphaByte<<16)|(alphaByte<<24);
@@ -183,7 +195,7 @@ void OriginalModeMenu::load(const std::filesystem::path& root) {
 }
 const std::vector<std::uint32_t>& OriginalModeMenu::paint(int width,int height,const OriginalModeMenuState& state,std::array<int,2> warningChunks) {
     if(width<=0||height<=0||width>16384||height>16384)throw std::invalid_argument("Invalid original mode menu dimensions");
-    const std::vector<std::uint32_t> key={std::uint32_t(width),std::uint32_t(height),std::uint32_t(state.selected),std::bit_cast<std::uint32_t>(state.confirmationPhase),std::min(state.selectedFrames,6u),state.confirmationPhase>0?(state.selectedFrames&6u):0u,std::uint32_t(warningChunks[0]),std::uint32_t(warningChunks[1])};
+    const std::vector<std::uint32_t> key={std::uint32_t(width),std::uint32_t(height),std::uint32_t(state.selected),std::uint32_t(state.extraTile),std::bit_cast<std::uint32_t>(state.confirmationPhase),std::min(state.selectedFrames,6u),state.confirmationPhase>0?(state.selectedFrames&6u):0u,std::uint32_t(warningChunks[0]),std::uint32_t(warningChunks[1])};
     if(key==previousKey)return pixels;
     // Rasterize at the original640x480 resolution. Repeated full-HD software
     // material blending is unnecessary; scale the finished original frame once.

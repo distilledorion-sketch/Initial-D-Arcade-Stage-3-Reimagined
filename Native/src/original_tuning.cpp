@@ -1,4 +1,5 @@
 #include "original_tuning.h"
+#include "shared_rims.h"
 #include <algorithm>
 #include <bit>
 #include <fstream>
@@ -51,12 +52,18 @@ OriginalTuningData OriginalTuningData::load(const std::filesystem::path& root){
     for(unsigned i=0;i<count;++i){const auto address=u32(),length=u32();if(length>65536||length>b.size()-cursor)throw std::runtime_error("Invalid tuning text length");out.descriptions[address]=std::string(b.begin()+cursor,b.begin()+cursor+length);cursor+=length;}
     if(cursor!=b.size())throw std::runtime_error("Trailing tuning data");return out;
 }
+bool stickerDeclined(const OriginalBattleProfile& p){return !p.byte(165)&&(p.byte(167)&0x80);}
+std::uint8_t ownedSticker(const OriginalBattleProfile& p){return std::uint8_t(p.byte(165)?p.byte(165):stickerDeclined(p)?p.byte(167)&3:0);}
+void removeSticker(OriginalBattleProfile& p){const auto owned=ownedSticker(p);p.setByte(165,0);p.setByte(167,std::uint8_t((p.byte(167)&0x7c)|0x80|(owned&3)));}
+void restoreSticker(OriginalBattleProfile& p){const auto owned=ownedSticker(p);p.setByte(165,owned);p.setByte(167,std::uint8_t(p.byte(167)&0x7c));}
 OriginalTuningResultSetup prepareOriginalResultTuning(OriginalBattleProfile& p,const OriginalTuningData& tables,std::uint32_t& seed){
     const auto& d=tables.car(p.u(16));OriginalTuningResultSetup out;const auto cooldown=p.byte(155);const auto points=p.u(72);
     bool optionalAvailable=false;
     if(!d.optional.empty()){
         unsigned index=random(seed)%unsigned(d.optional.size()),attempts=0;
-        while(p.byte(156+d.optional[index].words[1])==d.optional[index].words[0]&&attempts<d.optional.size()){
+        const auto settled=[&](unsigned i){const auto& row=d.optional[i].words;
+            return wornPart(p,row[1])==row[0]||(row[1]==9&&stickerDeclined(p));};
+        while(settled(index)&&attempts<d.optional.size()){
             index=random(seed)%unsigned(d.optional.size());++attempts;
         }
         if(attempts>=d.optional.size())p.setByte(154,0);else{p.setByte(154,std::uint8_t(index));optionalAvailable=true;}
@@ -106,7 +113,8 @@ OriginalTuningMutation applyOriginalTuningCommand(OriginalBattleProfile& p,const
             else p.setByte(156+slot,std::uint8_t(package+1));
         }
         constexpr std::array<unsigned,10> method={0x0c0283c0,0x0c028480,0x0c028400,0x0c0284c0,0x0c028500,0x0c028540,0x0c028580,0x0c0285c0,0,0x0c0286c0};
-        if(slot==7)p.setByte(154,std::uint8_t(package+2));
+        if(slot==5)setOwnSpoiler(p,p.byte(161));
+        if(slot==7){setOwnRim(p,p.byte(163));p.setByte(154,std::uint8_t(package+2));}
         if(slot<method.size()&&method[slot])carCall(method[slot],p.byte(156+slot));carCall(0x0c029040);
         const auto& steps=d.packages.at(package).steps;unsigned next=p.byte(153)+1;
         while(next<steps.size()&&steps[next].words[0]==8&&p.byte(164)>=steps[next].words[1])++next;
@@ -124,11 +132,11 @@ OriginalTuningMutation applyOriginalTuningCommand(OriginalBattleProfile& p,const
         const auto step=performance(p,d).words;p.setByte(164,std::uint8_t(step[0]));
         const unsigned next=p.byte(153)+1;if(next<d.performance.size())p.setByte(153,std::uint8_t(next));else p.setu(1180,p.u(1180)|0x800);
     }else if(command==3){
-        const auto step=optional(p,d).words;out.pointsSpent=step[3];p.setu(72,p.u(72)-out.pointsSpent);p.setByte(156+step[1],std::uint8_t(step[0]));
+        const auto step=optional(p,d).words;out.pointsSpent=step[3];p.setu(72,p.u(72)-out.pointsSpent);if(step[1]==7)setOwnRim(p,step[0]);else if(step[1]==5)setOwnSpoiler(p,step[0]);else p.setByte(156+step[1],std::uint8_t(step[0]));
         carCall(0x0c0287a0,step[1],step[0]);carCall(0x0c029040);advanceOptional(p,d);
     }else if(command==4){
         advanceOptional(p,d);if(p.byte(154)==p.byte(163))advanceOptional(p,d);
-    }else if(command==5||command==6){const auto step=optional(p,d).words;carCall(0x0c0287a0,step[1],command==5?step[0]:p.byte(156+step[1]));carCall(0x0c029040);}
+    }else if(command==5||command==6){const auto step=optional(p,d).words;carCall(0x0c0287a0,step[1],command==5?step[0]:wornPart(p,step[1]));carCall(0x0c029040);}
     out.profileChanged=p.words!=before;return out;
 }
 }

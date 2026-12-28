@@ -83,7 +83,8 @@ public:
     // are target pixels; no VS animation or banner state is changed.
     void paintDisplayName(std::span<std::uint32_t> target,int width,int height,
         const std::string& utf8,float x,float y,float size,float maxWidth) const;
-    static const char* rivalDisplayName(unsigned enemy);
+    // The painted name, after any rules in Mods/Character Names.txt.
+    static std::string rivalDisplayName(unsigned enemy);
     const std::string& displayBattleRecord(unsigned side) const;
     // Logical640x480 bounds and the exact name-motion opacity used to paint.
     OriginalVsBattleRecordPlacement battleRecordPlacement(unsigned side) const;
@@ -108,6 +109,12 @@ private:
     std::array<std::array<float,4>,9> titleInkBounds_{};
     NativeTextureBank textures_;
     NativeTextureBank nameFont_;
+    // Optional whole-name pictures (Mods/HUD/start_names/name_12.png, second
+    // row name_05_2.png), upright and centred where the source pieces go. The
+    // source gives some names only two 64-pixel pieces.
+    static constexpr unsigned namePictureWidth=416,namePictureHeight=64;
+    std::array<std::array<NativeImage,2>,32> namePictures_{};
+    unsigned rivalName_=0;
     NativeTextureBank recordFont_,importedTitles_;
     MenuFont customTitleFont_;
     std::filesystem::path importedTitlePath_;
